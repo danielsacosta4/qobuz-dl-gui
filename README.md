@@ -22,6 +22,8 @@ The window has a search field at the top and four places beside it: **Find**, **
 Settings. It follows your desktop's light or dark theme (or pick one in Settings → App).
 
 - **Find → Search** — albums, tracks, artists, playlists and your Qobuz favourites, with covers and an album details panel.
+  Album results and artist pages show as a grid of covers grouped by release type, greyed when the album isn't
+  in your library, with a tick box to pick what to download; *List* switches to the table with every column.
   Columns for release type, **Official** (checked on MusicBrainz), edition, explicit, quality and whether you already
   have it (✔ library, ↓ download history). Filters: release types, *Prefer explicit*, *Official only*, hidden
   releases/labels. Artist pages show how many official studio albums you own and offer *Download discography*.

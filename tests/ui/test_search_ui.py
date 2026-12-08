@@ -110,7 +110,71 @@ def test_artist_page_counts_studio_albums_and_goes_back(make_window):
     s._double_clicked(0, 0)                                          # double-click an artist: browse their releases
     assert wait_for(lambda: s.btn_discog.isVisible(), 5)
     assert ("artist_albums", 7, True) in q.calls
-    assert "Releases by Band" in s.heading.text() and "1 of 2" in s.heading.text()   # First owned, Second not
+    assert ">Band<" in s.heading.text() and "1 of 2" in s.heading.text()   # First owned, Second not
     assert s.btn_back.isEnabled() and s.studio_box.isVisible()
     s.back()
     assert shown(win) == ["Band"] and not s.btn_discog.isVisible()
+
+
+# ---- the Covers view ----------------------------------------------------------------------------------------
+def tiles(win):
+    c = win.search.tiles.canvas
+    return [c.entries[i] for i in c.order]
+
+
+def test_album_results_show_as_covers_grouped_by_type(make_window):
+    win, _q = search_window(make_window)
+    s = win.search
+    s.show(BAND, "albums", "Albums for “band”")
+    assert s.views.currentWidget() is s.tiles                         # covers are the default for albums
+    c = s.tiles.canvas
+    assert [(g, [c.entries[i]["title"] for i in ids]) for g, ids in c._groups] == [
+        ("Studio album", ["First", "Second"]), ("Live album", ["Live in Tokyo"]), ("EP", ["Third EP"])]
+    by_title = {e["title"]: e for e in tiles(win)}
+    assert by_title["First"]["owned"] is True and by_title["Second"]["owned"] is False    # greyed when not owned
+    assert by_title["First"]["caption"] == "Band · 1990 · 24-bit / 96 kHz"                # quality only above CD
+    assert by_title["Second"]["caption"] == "Band · 1993"
+
+    s.order_box.setCurrentIndex(s.order_box.findData("newest"))
+    s._view_chosen()
+    assert [e["title"] for e in tiles(win)][:2] == ["Second", "First"]
+
+    s.show([{"id": 7, "name": "Band", "albums_count": 5}], "artists", "Artists")          # not albums: the list
+    assert s.views.currentWidget() is s.table and not s.view_box.isEnabled()
+
+
+def test_ticking_covers_selects_them_for_download(make_window):
+    win, q = search_window(make_window)
+    s = win.search
+    s.show(BAND, "albums", "Albums")
+    c = s.tiles.canvas
+    ids = {c.entries[i]["title"]: i for i in c.order}
+    assert s.btn_queue.text() == "Download selected"
+    c.picked.emit(ids["Second"], True)                                # the tick box
+    c.picked.emit(ids["Third EP"], True)
+    assert c.selected == {ids["Second"], ids["Third EP"]} and s.btn_queue.text() == "Download 2 albums"
+    c.picked.emit(ids["Third EP"], True)                              # untick
+    assert s.btn_queue.text() == "Download 1 album"
+    s.download_selected()
+    assert [title for _srcs, title in win.queued] == ["Band — Second"]
+
+    c.picked.emit(ids["Live in Tokyo"], False)                        # a plain click: only this one
+    assert c.selected == {ids["Live in Tokyo"]}
+    c.ranged.emit(ids["Third EP"])                                    # shift-click: the range in reading order
+    assert {c.entries[i]["title"] for i in c.selected} == {"Live in Tokyo", "Third EP"}
+    c.opened.emit(ids["First"])                                       # double-click downloads the selection
+    assert len(win.queued) == 3
+    assert q.calls == []                                              # none of this asks Qobuz anything
+
+
+def test_view_choice_is_remembered_and_list_still_works(make_window):
+    win, _q = search_window(make_window)
+    s = win.search
+    s.show(BAND, "albums", "Albums")
+    s.view_box.setCurrentIndex(s.view_box.findData("list"))
+    s._view_chosen()
+    assert s.views.currentWidget() is s.table and prefs.get_str("search_view") == "list"
+    s.table.selectRow(shown(win).index("First"))
+    assert s.btn_queue.text() == "Download 1 album"
+    s.show(BAND, "albums", "Albums again")
+    assert s.views.currentWidget() is s.table

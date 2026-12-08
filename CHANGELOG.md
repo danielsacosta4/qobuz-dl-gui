@@ -12,6 +12,13 @@ are has.
   - Library: Ready to send, Missing albums (was Complete my artists) and Problems (was Library doctor).
   - Settings: Settings and Tools (was Library tools).
 - **A Qobuz link typed or pasted into the search field is queued as a download** instead of searched for.
+- **Album covers.** Album results and artist pages show covers in a grid, grouped by type (Studio albums,
+  Live albums, Compilations, EPs…), oldest or newest first. Albums that aren't in your library are greyed and
+  carry a tick box: tick the ones you want and press **Download N albums**. A click shows the album's details,
+  Ctrl- and Shift-click pick several, a double-click downloads, and right-click has the same menu as before.
+  **List** (beside the order) brings back the table with every column; the choice is remembered. The covers are
+  the same number of image downloads as the small pictures in the list were, just a larger size.
+- An artist's page shows the name large, with "N of M studio albums in your library" under it.
 - **Light and dark theme** in the app's own colours, following your desktop, or fixed in Settings → App → Theme.
   One amber button per screen marks the main action.
 - **Downloads are visible from anywhere**: the count sits beside "Downloads" in the bar and the status bar says
@@ -21,7 +28,7 @@ are has.
   "Safe mode".
 - Keyboard: **Ctrl+1 … Ctrl+4** go to Find, Downloads, Library and Settings (was Ctrl+1 … Ctrl+8 for the tabs).
 - Fixed: switching Safe mode on while looking at Discover left you on Settings instead of Search.
-- None of this adds Qobuz requests. 111 automatic tests.
+- None of this adds Qobuz requests. 114 automatic tests.
 
 ## 0.11.0 — beta (2026-11-26)
 

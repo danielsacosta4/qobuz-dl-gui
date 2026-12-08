@@ -2,12 +2,12 @@
 
 import html
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QIcon, QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
-    QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout,
+    QPushButton, QSpinBox, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout,
     QWidget,
 )
 
@@ -16,6 +16,10 @@ from .client import run_async
 from .search_common import COVER_TTL, THUMB, WEB_URL, _image, _quality
 from .search_details import DetailsMixin
 from .search_studio import StudioListMixin
+from .tiles import TILE, TileView
+
+SEARCH_VIEW = "search_view"       # prefs: "covers" (default) or "list", for album results
+SEARCH_ORDER = "search_order"     # prefs: "oldest" (default) or "newest", in the Covers view
 
 KINDS = [("albums", "Albums"), ("tracks", "Tracks"), ("artists", "Artists"), ("playlists", "Playlists")]
 COLUMNS = ["", "Title", "Artist", "Release", "Official", "Edition", "Explicit", "Year", "Quality", "Have"]
@@ -29,7 +33,7 @@ def row_for(item, kind):
         artist = (item.get("artist") or {}).get("name", "")
         return dict(
             url=f"{WEB_URL}album/{item.get('id')}", id=item.get("id"), album_id=item.get("id"),
-            cover=_image(item, kind), title=item.get("title", ""), artist=artist,
+            cover=_image(item, kind, "small"), title=item.get("title", ""), artist=artist,
             release=classify.release_kind(item), edition=classify.edition(item),
             explicit="E" if classify.is_explicit(item) else "Clean",
             year=str(item.get("release_date_original") or item.get("released_at") or "")[:4],
@@ -72,6 +76,8 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.index_provider = index_provider
         self.net = QNetworkAccessManager(self)
         self.covers = {}
+        self.cover_pix = {}           # cover url -> the cover at tile size (album results only)
+        self._tile_anchor = None      # where a shift-click range starts in the Covers view
         self.pending = {}
         self.history = []
         self.current = None          # (items, kind, heading, artist)
@@ -164,6 +170,18 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.show_hidden.toggled.connect(self._refilter)
         filters.addWidget(self.show_hidden)
         filters.addStretch(1)
+        self.order_box = QComboBox()
+        self.order_box.addItem("Oldest first", "oldest")
+        self.order_box.addItem("Newest first", "newest")
+        self.order_box.setCurrentIndex(max(0, self.order_box.findData(prefs.get_str(SEARCH_ORDER, "oldest"))))
+        self.order_box.setToolTip("The order of the covers inside each group")
+        self.view_box = QComboBox()
+        self.view_box.addItem("Covers", "covers")
+        self.view_box.addItem("List", "list")
+        self.view_box.setCurrentIndex(max(0, self.view_box.findData(prefs.get_str(SEARCH_VIEW, "covers"))))
+        self.view_box.setToolTip("Album results as covers, or as a list with every column")
+        filters.addWidget(self.order_box)
+        filters.addWidget(self.view_box)
         self.count_label = QLabel("")
         self.count_label.setEnabled(False)
         filters.addWidget(self.count_label)
@@ -206,8 +224,13 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         det_widget = QWidget()
         det_widget.setLayout(det_box)
 
+        self.tiles = TileView()
+        self.views = QStackedWidget()
+        self.views.addWidget(self.table)
+        self.views.addWidget(self.tiles)
+
         split = QSplitter(Qt.Horizontal)
-        split.addWidget(self.table)
+        split.addWidget(self.views)
         split.addWidget(det_widget)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 1)
@@ -260,6 +283,14 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.table.cellDoubleClicked.connect(self._double_clicked)
         self.table.customContextMenuRequested.connect(self._menu)
         self.table.itemSelectionChanged.connect(lambda: self._detail_timer.start())
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.view_box.activated.connect(self._view_chosen)
+        self.order_box.activated.connect(self._view_chosen)
+        canvas = self.tiles.canvas
+        canvas.picked.connect(self._tile_picked)
+        canvas.ranged.connect(self._tile_ranged)
+        canvas.opened.connect(lambda i: self._double_clicked(self._table_row(i), 0))
+        canvas.menuAsked.connect(self._tile_menu)
 
     # ---- loading -------------------------------------------------------------
     def _busy(self, text):
@@ -415,12 +446,15 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         elif artist is None:
             self.mb_for, self.mb_check = None, None
         heading_html = f"<b>{html.escape(heading)}</b>"
+        if artist is not None:                      # an artist's page: the name, then the facts under it
+            heading_html = f"<span style='font-size:20px; font-weight:600'>{html.escape(artist)}</span>"
         counted = artist if artist is not None else (main if main is not None and self._wiki_entry(main) else None)
         if counted is not None:
             done, total = self._completion(items, counted)
             wiki_on = self._wiki_entry(counted) is not None
             if total:
-                heading_html += (f" &nbsp;·&nbsp; <span style='color:{theme.OK}'>{done} of {total}</span> "
+                heading_html += ("<br>" if artist is not None else " &nbsp;·&nbsp; ")
+                heading_html += (f"<span style='color:{theme.OK}'>{done} of {total}</span> "
                                  f"{'official ' if self._mb_ready() and not wiki_on else ''}"
                                  f"studio albums in your library"
                                  + (" (Wikipedia's list)" if wiki_on else ""))
@@ -516,9 +550,11 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
             if index is not None and kind in ("albums", "tracks"):
                 state = index.status(row["album_id"], row.get("have_artist", row["artist"]), row["have_title"])
                 have = {"library": "✔", "history": "↓"}.get(state, "")
+                row["state"] = state
             official, official_tip, official_colour = ("", "", None)
             if kind == "albums":
                 official, official_tip, official_colour = self._official(item, self.current[3] if self.current else None)
+                row["official"] = official
             values = {C_TITLE: row["title"], C_ARTIST: row["artist"], C_RELEASE: row["release"],
                       C_OFFICIAL: official, C_EDITION: row["edition"], C_EXPLICIT: row["explicit"],
                       C_YEAR: row["year"], C_QUALITY: row["quality"], C_HAVE: have}
@@ -542,6 +578,101 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.table.setSortingEnabled(True)
         hidden = total - len(items)
         self.count_label.setText(f"{len(items)} shown" + (f" · {hidden} hidden by filters" if hidden else ""))
+        self._fill_tiles(kind)
+
+    # ---- the Covers view: the same rows as tiles ---------------------------------
+    def _covers_on(self, kind=None):
+        kind = kind if kind is not None else (self.current[1] if self.current else None)
+        return kind == "albums" and self.view_box.currentData() == "covers"
+
+    def _view_chosen(self, _index=None):
+        prefs.set_value(SEARCH_VIEW, self.view_box.currentData())
+        prefs.set_value(SEARCH_ORDER, self.order_box.currentData())
+        if self.current:
+            self._fill_tiles(self.current[1])
+
+    def _fill_tiles(self, kind):
+        self.view_box.setEnabled(kind == "albums")
+        self.order_box.setEnabled(self._covers_on(kind))
+        if not self._covers_on(kind):
+            self.views.setCurrentWidget(self.table)
+            self.tiles.canvas.set_entries([], [])
+            return
+        artist = self.current[3] if self.current else None
+        newest = self.order_box.currentData() == "newest"
+        entries = []
+        for i, row in enumerate(self.rows):
+            state = row.get("state", "")
+            hires = row["quality"][len("Hi-Res "):] if row["quality"].startswith("Hi-Res ") else ""
+            official = row.get("official", "").replace("⚠ ", "")
+            parts = [row["year"], row["edition"], hires, official if official not in ("", "Official") else "",
+                     "Downloaded" if state == "history" else ""]
+            if artist is None:
+                parts.insert(0, row["artist"])
+            tip = row["title"] + (f" ({row['edition']})" if row["edition"] else "") + "\n" + \
+                ("In your library" if state == "library" else
+                 "Downloaded, not in your library yet" if state == "history" else "Not in your library")
+            entries.append(dict(i=i, title=row["title"], caption=" · ".join(x for x in parts if x),
+                                group=classify.filter_kind(row["release"]), cover=row["cover"],
+                                owned=state == "library", muted=self._hidden(row["item"]), tip=tip,
+                                year=row["year"] or ("0000" if not newest else "9999")))
+        entries.sort(key=lambda e: (e["year"], e["title"].lower()), reverse=newest)
+        canvas = self.tiles.canvas
+        for e in entries:
+            if e["cover"] in self.cover_pix and e["cover"] not in canvas.pix:
+                canvas.pix[e["cover"]] = self.cover_pix[e["cover"]]
+        canvas.set_entries(entries, classify.KINDS)
+        self.views.setCurrentWidget(self.tiles)
+        self._selection_changed()
+
+    def _table_row(self, rows_index):
+        for r in range(self.table.rowCount()):
+            item = self.table.item(r, C_ICON)
+            if item is not None and item.data(Qt.UserRole) == rows_index:
+                return r
+        return -1
+
+    def _selection_changed(self):
+        picked = set()
+        for r in self._selected_rows():
+            item = self.table.item(r, C_ICON)
+            if item is not None:
+                picked.add(item.data(Qt.UserRole))
+        self.tiles.canvas.set_selected(picked)
+        n = len(picked)
+        albums = bool(self.current) and self.current[1] == "albums"
+        self.btn_queue.setText(f"Download {n} album{'s' if n != 1 else ''}" if albums and n else "Download selected")
+
+    def _tile_picked(self, rows_index, toggle):
+        r = self._table_row(rows_index)
+        if r < 0:
+            return
+        self._tile_anchor = rows_index
+        if toggle:
+            self.table.selectionModel().select(self.table.model().index(r, 0),
+                                               QItemSelectionModel.Toggle | QItemSelectionModel.Rows)
+        else:
+            self.table.selectRow(r)
+
+    def _tile_ranged(self, rows_index):
+        order = self.tiles.canvas.order
+        if self._tile_anchor not in order or rows_index not in order:
+            return self._tile_picked(rows_index, False)
+        a, b = sorted((order.index(self._tile_anchor), order.index(rows_index)))
+        model, sel = self.table.model(), self.table.selectionModel()
+        sel.clearSelection()
+        for i in order[a:b + 1]:
+            r = self._table_row(i)
+            if r >= 0:
+                sel.select(model.index(r, 0), QItemSelectionModel.Select | QItemSelectionModel.Rows)
+
+    def _tile_menu(self, rows_index, global_pos):
+        r = self._table_row(rows_index)
+        if r < 0:
+            return
+        if r not in self._selected_rows():
+            self.table.selectRow(r)
+        self._menu_for(r, global_pos)
 
     def _cover(self, url, cell):
         if url in self.covers:
@@ -553,6 +684,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
             if pix.loadFromData(data):
                 icon = QIcon(pix.scaled(THUMB, THUMB, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
                 self.covers[url] = icon
+                self._keep_tile_cover(url, pix)
                 cell.setIcon(icon)
                 return
         waiting = self.pending.get(url)
@@ -571,12 +703,20 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
             cache.write_file("covers", url, data)
             icon = QIcon(pix.scaled(THUMB, THUMB, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
             self.covers[url] = icon
+            self._keep_tile_cover(url, pix)
             for cell in cells:
                 try:
                     cell.setIcon(icon)
                 except RuntimeError:
                     pass  # the row was replaced by a newer search
         reply.deleteLater()
+
+    def _keep_tile_cover(self, url, pix):
+        if pix.width() < 120:                 # a small thumbnail (tracks, artists): the tiles don't use it
+            return
+        tile = pix.scaled(TILE, TILE, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        self.cover_pix[url] = tile
+        self.tiles.canvas.set_pixmap(url, tile)
 
     def _row(self, table_row):
         item = self.table.item(table_row, C_ICON)
@@ -664,8 +804,10 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
 
     def _menu(self, pos):
         table_row = self.table.rowAt(pos.y())
-        if table_row < 0:
-            return
+        if table_row >= 0:
+            self._menu_for(table_row, self.table.viewport().mapToGlobal(pos))
+
+    def _menu_for(self, table_row, global_pos):
         row = self._row(table_row)
         menu = QMenu(self)
         menu.addAction("Download", self.download_selected)
@@ -693,7 +835,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         menu.addSeparator()
         menu.addAction("Open on Qobuz", self.open_selected)
         menu.addAction("Copy link", self.copy_selected)
-        menu.exec(self.table.viewport().mapToGlobal(pos))
+        menu.exec(global_pos)
 
     def _hide_release(self, item):
         ids = list(prefs.get_json(prefs.HIDDEN_RELEASES, []) or [])
