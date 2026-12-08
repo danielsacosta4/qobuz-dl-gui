@@ -20,6 +20,7 @@ from .download_tab import DownloadTab
 from .jobs import Job, JobRunner
 from .library import LibraryIndex
 from .health_tab import HealthTab
+from .history import HistoryPage
 from .library_tab import LibraryTab, library_folder
 from .search_tab import SearchTab
 from .settings_tab import SettingsTab
@@ -106,6 +107,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.tools, "Library tools")
         self.tabs.addTab(self.discover, "Discover")
         self.tabs.addTab(self.settings, "Settings")
+        self.history = HistoryPage()
+        self.tabs.addTab(self.history, "History")
 
         # The eight screens stay pages of one stack; the bar at the top and the strip under it choose among them.
         self.tabs.tabBar().hide()
@@ -113,10 +116,14 @@ class MainWindow(QMainWindow):
         self.pages = {"search": (self.search, None), "discover": (self.discover, None),
                       "download": (self.downloads_page, None), "sync": (self.sync, None),
                       "library": (self.library, None), "missing": (self.health, 1), "problems": (self.health, 0),
-                      "settings": (self.settings, None), "tools": (self.tools, None)}
+                      "settings": (self.settings, None), "tools": (self.tools, None),
+                      "history": (self.history, None)}
         self._last_page = {}
         self.topbar = TopBar()
         self.strip = Strip()
+        self.strip.add_actions("library", self.library.actions_bar)
+        self.strip.add_actions("missing", self.health.missing_bar)
+        self.strip.add_actions("problems", self.health.problems_bar)
         self.search.query.setPlaceholderText("Search for an artist, or paste a Qobuz link")
         self.topbar.adopt_search(self.search.query)
         self.search.link_handler = lambda links: self.queue_links(links, "from the search box")
@@ -172,12 +179,17 @@ class MainWindow(QMainWindow):
         self.runner.jobAdded.connect(lambda _j: self._save_queue())
         self.runner.queueChanged.connect(self._save_queue)
         self.library.librarySent.connect(self.rebuild_index)
+        self.library.librarySent.connect(self.history.reload)
+        self.library.countChanged.connect(lambda n: self.strip.set_count("library", n))
+        self.health.countsChanged.connect(self._library_counts)
+        self.history.changed.connect(lambda: self.library.refresh(force=True))
         self.library.autoSendDone.connect(self._auto_sent)
         self.health.scanFinished.connect(self._scan_finished)
         self.health.scanFailed.connect(
             lambda why, quiet: self._auto_part_done(error=f"library scan: {why}") if quiet and self._auto_running
             else None)
         self.discover.browseArtist.connect(self._browse_artist)
+        self.health.browseArtist.connect(self._browse_artist)
         self.settings.runAutomationNow.connect(lambda: self.run_automation(manual=True))
         self.tabs.currentChanged.connect(self._tab_changed)
         self.health.tabs.currentChanged.connect(lambda _i: self._sync_shell())
@@ -343,6 +355,7 @@ class MainWindow(QMainWindow):
         if self.tabs.currentWidget() is self.discover and safe:
             self.tabs.setCurrentWidget(self.search)         # before hiding it, or Qt picks a neighbour
         self.tabs.setTabVisible(self.tabs.indexOf(self.discover), not safe)
+        self.health.safe_mode_changed()
         self._refresh_qobuz_banner()
         if hasattr(self, "strip"):
             self._sync_shell()
@@ -431,9 +444,15 @@ class MainWindow(QMainWindow):
         widget = self.tabs.widget(index)
         if widget is self.library and not self.library.busy():
             self.library.refresh()
+        elif widget is self.history:
+            self.history.reload()
         elif widget is self.settings:
             # the Search tab can change this one too
             self.settings.app_explicit.setChecked(prefs.get_bool(prefs.PREFER_EXPLICIT, True))
+
+    def _library_counts(self, missing, problems):
+        self.strip.set_count("missing", missing)
+        self.strip.set_count("problems", problems)
 
     def _auth_problem(self, _text):
         self.show_status("Qobuz rejected the auth token — paste a fresh one in Settings.", error=True)
@@ -482,6 +501,8 @@ class MainWindow(QMainWindow):
             self.library.refresh(force=True)
         elif w is self.health:
             self.health.scan()
+        elif w is self.history:
+            self.history.reload()
 
     def _browse_artist(self, name):
         self.tabs.setCurrentWidget(self.search)

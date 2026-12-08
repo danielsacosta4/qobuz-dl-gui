@@ -17,8 +17,8 @@ def health_with_band(make_window, env):
     h = win.health
     h.completion = [comp]
     h.hide_complete.setChecked(False)
-    h._fill_artists()
-    h.art_table.selectRow(0)
+    h._fill_tree()
+    h.select_artist("Band")
     settle(0.1)
     return win, q, h, comp
 
@@ -43,7 +43,7 @@ def test_corrections_change_the_counts_everywhere_and_survive_a_restart(make_win
     assert seen[1]["titles"] == ["First", "Second", "Third"] and seen[1]["removed"] == ["Lost Album"] and seen[1]["undo"]
     assert seen[2]["titles"] == ["First", "Second", "Third", "Fifth"] and seen[2]["yours"] == ["Fifth"]
     assert (comp.owned, comp.total) == (2, 4) and [m["title"] for m in comp.missing] == ["Second", "Fifth"]
-    assert h.art_table.item(0, 1).text() == "2 of 4"
+    assert h.tree.topLevelItem(0).text(1) == "2 of 4"
     assert q.calls == []                                      # correcting a list never asks Qobuz
 
     saved = doctor.load_results()[2][0]                       # the results on disk

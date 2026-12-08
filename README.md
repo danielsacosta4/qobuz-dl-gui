@@ -33,18 +33,21 @@ Settings. It follows your desktop's light or dark theme (or pick one in Settings
   download retried, and questions from the downloader are answered with Yes and No under the log. While
   something is queued, a short version of the list sits beside Search.
 - **Library → Ready to send** — sends finished downloads to the library as `Letter/Artist/Album`, reusing existing artist folders and
-  verifying every copy. Same album already there in another quality? Replace it, keep both or skip; replaced copies go
-  to a hidden bin until you empty it. Navidrome rescans afterwards.
+  verifying every copy. Each album shows its cover, where it goes and a note. Same album already there in another
+  quality? *Replace*, *Keep both* or *Don't send*, right on its row; replaced copies go to a hidden bin until you
+  empty it. A preview lists every step before anything happens. Navidrome rescans afterwards. The library folder
+  is set in Settings → Navidrome.
 - **Library → Problems and Missing albums**
   - *Problems*: scans your library through Navidrome and your folders — one copy of each album,
     Letter/Artist/Album location, one album per release in Navidrome ([RULES.md](RULES.md)), missing covers. Each
-    problem has a fix (previewed, verified, undoable) or can be marked as an exception. **The scan does not contact
-    Qobuz.**
-  - *Missing albums*: your albums against **Wikipedia's** studio-album lists, per artist, with the missing ones
-    one click away (the Qobuz link is looked up when you click Download). *Export missing…* saves the list as a
-    CSV or text file. *Check on Qobuz* adds the checks that need
+    problem has a fix (previewed, verified, undoable) or can be hidden when it is fine as it is. **The scan does not
+    contact Qobuz.**
+  - *Missing albums*: your albums against **Wikipedia's** studio-album lists, one row per artist ("2 of 5", with
+    what is downloading or waiting), and the missing albums under it to tick and download (the Qobuz link is looked
+    up when you click Download). *Export ticked…* saves the list as a CSV or text file. *Check on Qobuz* adds the checks that need
     Qobuz's catalogue — Hi-Res or explicit version available, missing tracks, covers — for the artists you pick,
     within a small daily limit you set.
+- **Library → History** — every change the app made, by day, with *Undo* on each.
 - **Studio albums from Qobuz or Wikipedia** — choose per artist (or for everyone) which list counts as the artist's
   studio albums (on album searches and artist pages), with a side-by-side comparison. Wikipedia pages are read
   through its public API (English, Portuguese, Spanish, French or German). When a list is wrong you can

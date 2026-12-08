@@ -223,6 +223,10 @@ class SettingsTab(QWidget):
         st = QFormLayout()
         st.addRow("Studio albums come from", self.studio_default)
         st.addRow("Wikipedia language", self.wiki_lang)
+        self.use_mb = QCheckBox("Check Qobuz's releases on MusicBrainz in library checks")
+        self.use_mb.setToolTip("When Qobuz's list counts for an artist, MusicBrainz tells which releases are official "
+                               "studio albums. Used by Check again in Library; it does not contact Qobuz.")
+        st.addRow("", self.use_mb)
         st.addRow("", studio_help)
         studio_box = QGroupBox("Studio albums")
         studio_box.setLayout(st)
@@ -298,6 +302,10 @@ class SettingsTab(QWidget):
         self.nd_user = QLineEdit()
         self.nd_password = PasswordField("Navidrome password")
         self.nd_rescan = QCheckBox("Ask Navidrome to rescan after albums are sent to the library")
+        self.library_dir = FolderPicker("e.g. /mnt/navidrome/Music")
+        self.library_dir.setToolTip("The music folder Navidrome reads. Albums are sent here as Letter / Artist / "
+                                    "Album, using the album artist tag; an artist folder that already exists is "
+                                    "reused, whatever its capitalisation.")
         self.btn_nd_test = QPushButton("Test connection")
         self.nd_state = QLabel("")
         self.nd_state.setWordWrap(True)
@@ -310,6 +318,7 @@ class SettingsTab(QWidget):
         nd_help.setWordWrap(True)
         nd_help.setEnabled(False)
         nd = QFormLayout()
+        nd.addRow("Library folder", self.library_dir)
         nd.addRow("Address", self.nd_url)
         nd.addRow("Username", self.nd_user)
         nd.addRow("Password", self.nd_password)
@@ -368,6 +377,8 @@ class SettingsTab(QWidget):
         self.embedded_size.setCurrentText(config.get(cfg, "embedded_art_size", "600") or "600")
         self.saved_size.setCurrentText(config.get(cfg, "saved_art_size", "org") or "org")
         self.disc_prefix.setText(config.get(cfg, "multiple_disc_prefix", "CD"))
+        from .library_tab import library_folder
+        self.library_dir.setText(library_folder())
         for key, _, default in FORMAT_FIELDS:
             self.formats[key].setText(config.get(cfg, key, default) or default)
         for key, _, default in LIBRARY_OPTIONS:
@@ -386,6 +397,7 @@ class SettingsTab(QWidget):
         self.studio_default.setCurrentIndex(max(0, self.studio_default.findData(
             prefs.get_str(prefs.STUDIO_DEFAULT, "qobuz"))))
         self.wiki_lang.setCurrentIndex(max(0, self.wiki_lang.findData(prefs.get_str(prefs.WIKI_LANG, "en"))))
+        self.use_mb.setChecked(prefs.get_bool("doctor_use_mb", True))
         hours = prefs.get_int(prefs.AUTO_HOURS, 0)
         self.auto_hours.setCurrentIndex(max(0, self.auto_hours.findData(hours)))
         for cb, key in self._auto_boxes():
@@ -449,11 +461,13 @@ class SettingsTab(QWidget):
         prefs.set_value(prefs.NAVIDROME_URL, self.nd_url.text().strip().rstrip("/"))
         prefs.set_value(prefs.NAVIDROME_USER, self.nd_user.text().strip())
         prefs.set_value(prefs.NAVIDROME_RESCAN, self.nd_rescan.isChecked())
+        prefs.set_value(prefs.LIBRARY_DIR, self.library_dir.text().strip())
         self._save_automation()
         prefs.set_value(prefs.QOBUZ_BUDGET, self.qobuz_budget.value())
         prefs.set_value(prefs.SAFE_MODE, self.safe_mode.isChecked())
         prefs.set_value(prefs.STUDIO_DEFAULT, self.studio_default.currentData())
         prefs.set_value(prefs.WIKI_LANG, self.wiki_lang.currentData())
+        prefs.set_value("doctor_use_mb", self.use_mb.isChecked())
         if self.nd_password.text() != getattr(self, "_loaded_nd_password", ""):
             notes.append(navidrome.store_password(self.nd_password.text()))
             self._loaded_nd_password = self.nd_password.text()

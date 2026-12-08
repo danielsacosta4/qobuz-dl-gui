@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.15.0 — beta (2026-12-08)
+
+The fourth part of the new look: the Library pages follow the design.
+
+- **Each page's buttons sit on the right of the strip**, beside Ready to send, Missing albums, Problems and History,
+  and each page name shows how many things are waiting there ("Missing albums 13").
+- **Ready to send** shows each album with its cover, the artist under the title, where it goes ("B / Burial") and
+  a short note ("New artist", "Incomplete download"). When the library already has the album, **Replace, Keep
+  both and Don't send** are buttons on its row, with your copy's quality and the new one's. The amber button says
+  how many albums will be sent, and the size beside it. "Change artist…" sits on the selected row (or double-click).
+  Under the list: remove from the download folder after the copy is checked, and the bin of replaced copies.
+- **The send preview is a plain list**: one entry per album, what is copied where, what goes to the bin. Library
+  paths are shortened.
+- **The library folder moved to Settings → Navidrome**, beside the other library settings.
+- **History is a page** (it was a window): grouped by day, what happened, album, artist and status, with **Undo** and
+  **Steps…** on the selected row.
+- **Problems**: the problem without its rule number, the album with its cover, what was found with the fix under
+  it. **Hide** (it was "Mark as exception") and **Open folder** on the selected row; Show hidden brings them back.
+  Check on Qobuz, Save library report, **Fix N ticked** and Check again on the right. The rules show as one short
+  line (R1 ✔ R2 ✔ R3 1 …).
+- **Missing albums is one list**: each artist with whose list counts ("Wikipedia", "Qobuz's list", "edited by you"),
+  "2 of 5" with a small bar, and what is downloading or waiting. Open an artist to see the missing albums with their
+  year and quality, or "No Qobuz link yet". Tick an artist to tick all of theirs. Compare lists… and Open artist on
+  the selected row, a filter for artist names, and "2 ticked, 1 Qobuz request" before you download.
+- The MusicBrainz tick box moved from above the results to Settings → Studio albums.
+- None of this adds Qobuz requests. 140 automatic tests.
+
+## 0.14.0 — beta (2026-12-08)
+
+The third part of the new look: the Search page now follows the design.
+
+- **Artists, Albums, Tracks and Playlists are tabs** under the search field, with Show 50 and Favourites on the
+  right. Picking a tab searches again for what is typed. Artists comes first, since that is how you search.
+- **An artist's page has a proper heading**: the name large, "N of M studio albums in your library" under it, and
+  Download discography and the amber **Download N albums** button beside it. Back and where you came from sit above.
+- **The release types are buttons with counts** ("Studio albums 6", "Compilations 2"), instead of a row of tick
+  boxes. Types with nothing in them don't show.
+- **Wikipedia | Qobuz** for the studio-album list is a pair of buttons beside them, with **Compare lists…**.
+  **Oldest | Newest** sits next to them while covers are shown.
+- **The View menu** holds Covers or List and the filters you rarely change: Prefer explicit versions, Official
+  releases only, Show releases I've hidden.
+- **The details panel only opens when you pick something**, so the covers get the whole width. It can be closed
+  with ✕, and holds Open on Qobuz and Copy links.
+- **The page says what to do** before the first search, when nothing is found, and when the filters hide
+  everything.
+- The MusicBrainz note is one short line, and only when something is worth saying.
+- Margins all round, a line under the results with how many are shown and a hint for what you are looking at.
+- None of this adds Qobuz requests. 130 automatic tests.
+
 ## 0.13.0 — beta (2026-12-08)
 
 The second part of the new look: the Downloads page.

@@ -13,7 +13,7 @@ def test_window_opens_in_safe_mode_by_default(make_window):
     win, q = make_window()
     assert prefs.safe_mode() is True
     assert tab_names(win) == ["Search", "Download", "Library", "Library health", "Playlist sync", "Library tools",
-                              "Settings"]                                   # Discover is hidden
+                              "Settings", "History"]                        # Discover is hidden
     assert win.qobuz_label.text() == ""                                     # the usual state says nothing
     assert qobuz_guard.guard.budget == 0
     assert q.calls == []                                                    # opening the app asks Qobuz nothing
@@ -52,20 +52,26 @@ def test_the_four_places_lead_to_their_pages(make_window):
     win.topbar.buttons["library"].click()
     settle(0.1)
     assert win.tabs.currentWidget() is win.library
-    assert win.strip.labels() == ["Ready to send", "Missing albums", "Problems"]
+    assert win.strip.labels() == ["Ready to send", "Missing albums", "Problems", "History"]
+    assert win.strip.actions.currentWidget() is win.library.actions_bar        # the page's buttons, on the right
     win.strip.buttons["missing"].click()
     settle(0.1)
     assert win.tabs.currentWidget() is win.health and win.health.tabs.currentIndex() == 1
+    assert win.strip.actions.currentWidget() is win.health.missing_bar
     win.strip.buttons["problems"].click()
     settle(0.1)
     assert win.health.tabs.currentIndex() == 0
+    assert win.strip.actions.currentWidget() is win.health.problems_bar
+    win.strip.buttons["history"].click()
+    settle(0.1)
+    assert win.tabs.currentWidget() is win.history and win.current_page() == "history"
 
     win.topbar.buttons["downloads"].click()
     settle(0.1)
     assert win.current_page() == "download" and win.activity.isVisible() and win.download.isVisible()
     win.topbar.buttons["library"].click()                                   # a place remembers its last page
     settle(0.1)
-    assert win.current_page() == "problems"
+    assert win.current_page() == "history"
     win.topbar.buttons["settings"].click()
     settle(0.1)
     assert win.tabs.currentWidget() is win.settings and win.strip.labels() == ["Settings", "Tools"]

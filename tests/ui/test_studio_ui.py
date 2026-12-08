@@ -1,6 +1,6 @@
 from PySide6.QtCore import Qt
 
-from qobuz_gui import doctor, library, studio, studio_dialog, wikipedia
+from qobuz_gui import doctor, library, rows, studio, studio_dialog, wikipedia
 
 from .conftest import album, settle, wait_for
 
@@ -32,7 +32,7 @@ def test_album_search_switches_between_qobuz_and_wikipedia(make_window, env):
     win, _q = setup(make_window, env, asked)
     s = win.search
     s.show(BAND, "albums", "Albums for “band”")
-    assert s.studio_box.isVisible() and s.btn_compare.isVisible() and s._list_artist() == "Band"
+    assert s.studio_seg.isVisible() and s.btn_compare.isVisible() and s._list_artist() == "Band"
     assert kinds(win)["Third (Deluxe Edition)"] != "Studio album" and kinds(win)["Qobuz Only Studio"] == "Studio album"
 
     s.studio_box.setCurrentIndex(1)
@@ -86,8 +86,8 @@ def test_compare_in_complete_my_artists_makes_no_qobuz_request_and_remembers_the
     h = win.health
     h.completion = [comp]
     h.hide_complete.setChecked(False)
-    h._fill_artists()
-    h.art_table.selectRow(0)
+    h._fill_tree()
+    h.select_artist("Band")
     settle(0.1)
     seen = {}
 
@@ -108,10 +108,10 @@ def test_compare_in_complete_my_artists_makes_no_qobuz_request_and_remembers_the
     assert win.queued == [(["https://play.qobuz.com/album/found-Second"], "Band — Second")]
     assert [c[0] for c in q.calls] == ["find_album"]                   # the only Qobuz request in the whole flow
 
-    h._show_missing()
-    table = h.missing_table
-    assert table.item(1, 3).text() == "looked up on Qobuz when you download"
-    assert table.item(1, 0).flags() & Qt.ItemIsUserCheckable
+    band = h.select_artist("Band")
+    second = next(band.child(k) for k in range(band.childCount()) if band.child(k).text(0) == "Lost Album")
+    assert "No Qobuz link yet" in second.data(0, rows.AFTER)            # looked up on Qobuz when you download
+    assert second.flags() & Qt.ItemIsUserCheckable
 
 
 def test_correcting_a_list_from_search_updates_the_results(make_window, env):

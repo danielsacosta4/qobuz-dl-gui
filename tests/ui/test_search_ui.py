@@ -105,13 +105,13 @@ def test_artist_page_counts_studio_albums_and_goes_back(make_window):
     win, q = search_window(make_window)
     s = win.search
     s.show([{"id": 7, "name": "Band", "albums_count": 5}], "artists", "Artists for “band”")
-    assert not s.studio_box.isVisible() and not s.btn_discog.isVisible()
+    assert not s.studio_seg.isVisible() and not s.btn_discog.isVisible()
     q.albums_by_artist[7] = BAND
     s._double_clicked(0, 0)                                          # double-click an artist: browse their releases
     assert wait_for(lambda: s.btn_discog.isVisible(), 5)
     assert ("artist_albums", 7, True) in q.calls
     assert ">Band<" in s.heading.text() and "1 of 2" in s.heading.text()   # First owned, Second not
-    assert s.btn_back.isEnabled() and s.studio_box.isVisible()
+    assert s.btn_back.isEnabled() and s.studio_seg.isVisible()
     s.back()
     assert shown(win) == ["Band"] and not s.btn_discog.isVisible()
 
@@ -178,3 +178,78 @@ def test_view_choice_is_remembered_and_list_still_works(make_window):
     assert s.btn_queue.text() == "Download 1 album"
     s.show(BAND, "albums", "Albums again")
     assert s.views.currentWidget() is s.table
+
+
+# ---- the new look of the Search page ------------------------------------------------------------------------
+def test_before_the_first_search_the_page_says_what_to_do(make_window):
+    win, q = search_window(make_window)
+    s = win.search
+    assert s.views.currentWidget() is s.empty and "Find music" in s.empty.text()
+    assert s.head.isHidden() and not s.details_panel.isVisible() and not s.btn_queue.isEnabled()
+    assert s.kind_tabs["artists"].isChecked() and q.calls == []          # artists first: how you search
+
+
+def test_the_result_tabs_choose_what_to_search_for(make_window):
+    win, q = search_window(make_window)
+    s = win.search
+    s.kind_tabs["albums"].click()                                     # nothing typed yet: no request
+    assert s.kind.currentData() == "albums" and q.calls == []
+    s.query.setText("band")
+    s.kind_tabs["tracks"].click()                                     # something typed: search again as tracks
+    assert wait_for(lambda: any(c[:2] == ("search", "tracks") for c in q.calls), 5)
+    assert s.kind_tabs["tracks"].isChecked() and not s.kind_tabs["albums"].isChecked()
+
+
+def test_type_buttons_show_counts_and_filter(make_window):
+    win, _q = search_window(make_window)
+    s = win.search
+    s.show(BAND, "albums", "Albums")
+    live = s.type_boxes["Live album"]
+    assert live.isVisible() and live.text().endswith("1") and s.type_boxes["Studio album"].text().endswith("2")
+    assert not s.type_boxes["Soundtrack"].isVisible()                 # nothing of that type: no button
+    live.click()
+    assert "Live in Tokyo" not in shown(win) and live.isVisible()      # switched off: still there to switch on
+    live.click()
+    assert "Live in Tokyo" in shown(win)
+
+
+def test_view_menu_holds_the_rarely_changed_filters(make_window):
+    win, _q = search_window(make_window)
+    s = win.search
+    s.show(BAND, "albums", "Albums")
+    explicit = s.filter_actions[s.prefer_explicit]
+    assert explicit.isChecked() and shown(win).count("Second") == 1
+    explicit.trigger()                                                # untick in the menu
+    assert not s.prefer_explicit.isChecked() and shown(win).count("Second") == 2
+    s.view_actions["list"].trigger()
+    assert s.views.currentWidget() is s.table and not s.order_seg.isVisible()
+    s.view_actions["covers"].trigger()
+    assert s.views.currentWidget() is s.tiles and s.order_seg.isVisible()
+    s.order_buttons["newest"].click()
+    assert s.order_box.currentData() == "newest" and prefs.get_str("search_order") == "newest"
+
+
+def test_details_open_with_a_selection_and_can_be_closed(make_window):
+    win, _q = search_window(make_window)
+    s = win.search
+    s.show(BAND, "albums", "Albums")
+    s.view_actions["list"].trigger()
+    assert not s.details_panel.isVisible()
+    s.table.selectRow(0)
+    assert s.details_panel.isVisible() and s.btn_queue.isEnabled()
+    s.btn_close_details.click()
+    assert not s.details_panel.isVisible()
+    s.table.clearSelection()
+    s.table.selectRow(1)                                              # a new pick opens them again
+    assert s.details_panel.isVisible()
+
+
+def test_when_filters_hide_everything_the_page_says_so(make_window):
+    win, _q = search_window(make_window)
+    s = win.search
+    s.show(BAND, "albums", "Albums")
+    for cb in s.type_boxes.values():
+        cb.setChecked(False)
+    assert s.views.currentWidget() is s.empty and "filtered out" in s.empty.text()
+    s.show([], "albums", "Albums for “zzz”")
+    assert "Nothing found" in s.empty.text()

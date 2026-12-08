@@ -135,6 +135,7 @@ def _drawings():
         "down": _svg(f'<path d="M4 6l4 4 4-4" stroke="{t["text2"]}" stroke-width="1.6"/>'),
         "down-off": _svg(f'<path d="M4 6l4 4 4-4" stroke="{t["line3"]}" stroke-width="1.6"/>'),
         "up": _svg(f'<path d="M4 10l4-4 4 4" stroke="{t["text2"]}" stroke-width="1.6"/>'),
+        "right": _svg(f'<path d="M6 4l4 4-4 4" stroke="{t["text2"]}" stroke-width="1.6"/>'),
         "tick": _svg(f'<path d="M3.5 8.5l3 3 6-7" stroke="{t["bg0"]}" stroke-width="2"/>'),
         "tick-off": _svg(f'<path d="M3.5 8.5l3 3 6-7" stroke="{t["bg1"]}" stroke-width="2"/>'),
         "dash": _svg(f'<path d="M4 8h8" stroke="{t["bg0"]}" stroke-width="2"/>'),
@@ -179,7 +180,7 @@ def _qss(a):
     t = dict(T)
     img = lambda name: f"image: url({a[name]});" if name in a else ""            # noqa: E731
     t.update(down=img("down"), down_off=img("down-off"), up=img("up"), tick=img("tick"), tick_off=img("tick-off"),
-             dash=img("dash"))
+             dash=img("dash"), right=img("right"))
     return """
 QWidget {{ color: {text}; }}
 QMainWindow, QDialog {{ background: {bg0}; }}
@@ -196,7 +197,35 @@ QToolTip {{ background: {bg3}; color: {text}; border: 1px solid {line2}; padding
 #queue {{ border: 0; }}
 #queue QHeaderView::section:first {{ padding-left: 16px; }}
 #miniqueue {{ border: 0; background: {bg1}; }}
+#rows, #history {{ border: 0; }}
+#notebar {{ background: {bg1}; border-bottom: 1px solid {line}; padding: 8px 16px; color: {text}; }}
+#scanbar {{ background: {bg1}; border-bottom: 1px solid {line}; }}
+#planscroll {{ background: {bg2}; border: 1px solid {line2}; border-radius: 6px; }}
+#planlist {{ background: {bg2}; }}
+QFrame#planentry {{ border: 0; border-bottom: 1px solid {line}; }}
+QFrame#planentry[last="true"] {{ border-bottom: 0; }}
+QTreeView::branch {{ background: transparent; }}
+QTreeView::branch:has-children:closed {{ {right} }}
+QTreeView::branch:has-children:open {{ {down} }}
 QLabel[muted="true"] {{ color: {text3}; }}
+#subbar {{ background: {bg0}; border-bottom: 1px solid {line}; }}
+#foot {{ background: {bg0}; border-top: 1px solid {line}; }}
+#results {{ border: 0; border-top: 1px solid {line}; }}
+#empty {{ background: {bg0}; border-top: 1px solid {line}; padding: 40px; }}
+#details {{ background: transparent; border: 0; padding: 4px 10px; }}
+#segmented {{ background: {bg2}; border: 1px solid {line2}; border-radius: 7px; }}
+QPushButton[seg="true"] {{ background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0 10px;
+               min-height: 22px; color: {text2}; }}
+QPushButton[seg="true"]:hover {{ color: {text}; }}
+QPushButton[seg="true"]:checked {{ background: {bg3}; border-color: {line3}; color: {text}; font-weight: 600; }}
+QPushButton[chip="true"] {{ background: transparent; border: 1px solid {line2}; border-radius: 6px; padding: 0 10px;
+               color: {text2}; }}
+QPushButton[chip="true"]:hover {{ color: {text}; background: {bg2}; }}
+QPushButton[chip="true"]:checked {{ background: {bg3}; border-color: {line3}; color: {text}; }}
+QPushButton[chip="true"]:focus {{ border-color: {focus}; }}
+QPushButton::menu-indicator {{ {down} subcontrol-position: right center; subcontrol-origin: padding; width: 10px;
+               height: 10px; right: 8px; }}
+QPushButton[menu="true"] {{ padding-right: 26px; }}
 QLabel[heading="true"] {{ font-weight: 600; }}
 QStatusBar {{ background: {bg1}; border-top: 1px solid {line}; color: {text2}; }}
 QStatusBar::item {{ border: 0; }}
