@@ -65,7 +65,7 @@ def require_library(root):
     if state == "missing":
         raise SafetyError(f"The library folder isn't available ({root}). Is the share mounted?")
     if state == "unmarked":
-        raise SafetyError(f"{root} hasn't been confirmed as the library yet. Confirm it in the Library tab first.")
+        raise SafetyError(f"{root} hasn't been confirmed as the library yet. Confirm it in Library → Ready to send first.")
 
 
 def _inside(path, root):

@@ -6,6 +6,7 @@ import itertools
 import os
 import signal
 import sys
+import time
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
@@ -31,6 +32,10 @@ class Job:
     id: int = field(default_factory=lambda: next(_ids))
     status: str = "queued"  # queued, running, done, failed, stopped
     saw_success: bool = False
+    started: float = 0.0    # when it started running (time.monotonic)
+    seconds: float = 0.0    # how long it ran, once it has ended
+    percent: int = 0        # the last progress it reported
+    label: str = ""         # what that progress was about (usually the track)
 
 
 class JobRunner(QObject):
@@ -42,6 +47,8 @@ class JobRunner(QObject):
     prompt = Signal(object, str)       # job, prompt text
     authProblem = Signal(str)
     blocked = Signal(str)              # Qobuz says the account is blocked: everything is stopped
+    queueChanged = Signal()            # the order of the waiting jobs, the pause, or what is listed changed
+    promptClosed = Signal()            # the question the process asked was answered, or the process ended
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -50,6 +57,8 @@ class JobRunner(QObject):
         self.proc = None
         self.parser = None
         self.decoder = None
+        self.paused = False            # when set, no new job starts (the running one finishes)
+        self.asking = ""               # the question the running process is waiting on, if any
         self._kill_timer = QTimer(self)
         self._kill_timer.setSingleShot(True)
         self._kill_timer.setInterval(5000)
@@ -62,13 +71,50 @@ class JobRunner(QObject):
         self._start_next()
         return job
 
+    def retry(self, job):
+        """Queues a fresh copy of a failed or stopped download. Returns the new job, or None when it can't be."""
+        if job.status not in ("failed", "stopped") or job.program:
+            return None
+        return self.enqueue(Job(job.title, list(job.args), env=dict(job.env), success_text=job.success_text))
+
+    def move(self, job, delta):
+        """Moves a waiting job one place up (-1) or down (+1) among the waiting jobs. True when it moved."""
+        waiting = self.pending()
+        if job not in waiting:
+            return False
+        k = waiting.index(job) + delta
+        if not 0 <= k < len(waiting):
+            return False
+        a, b = self.jobs.index(job), self.jobs.index(waiting[k])
+        self.jobs[a], self.jobs[b] = self.jobs[b], self.jobs[a]
+        self.queueChanged.emit()
+        return True
+
+    def set_paused(self, on):
+        """Paused: the running job finishes, and nothing else starts until you resume."""
+        self.paused = bool(on)
+        self.queueChanged.emit()
+        if not self.paused:
+            self._start_next()
+
     def remove(self, job):
         if job.status == "queued":
             job.status = "stopped"
             self.jobChanged.emit(job)
 
+    def forget(self, job):
+        """Takes a job off the list: a waiting one is cancelled, an ended one is just dropped. Never the running one."""
+        if job.status == "running" or job not in self.jobs:
+            return False
+        if job.status == "queued":
+            self.remove(job)
+        self.jobs.remove(job)
+        self.queueChanged.emit()
+        return True
+
     def clear_finished(self):
         self.jobs = [j for j in self.jobs if j.status in ("queued", "running")]
+        self.queueChanged.emit()
 
     def busy(self):
         return self.current is not None
@@ -82,13 +128,14 @@ class JobRunner(QObject):
         return [j for j in self.jobs if j.status == "queued"]
 
     def _start_next(self):
-        if self.current is not None:
+        if self.current is not None or self.paused:
             return
         nxt = next((j for j in self.jobs if j.status == "queued"), None)
         if nxt is None:
             return
         self.current = nxt
         nxt.status = "running"
+        nxt.started = time.monotonic()
         self.jobChanged.emit(nxt)
 
         self.parser = OutputParser()
@@ -136,8 +183,11 @@ class JobRunner(QObject):
                     self.blocked.emit(text.strip())
                 self.line.emit(html_text, text)
             elif ev[0] == "progress":
+                if self.current:
+                    self.current.percent, self.current.label = ev[1], ev[2] or ""
                 self.progress.emit(ev[1], ev[2])
             elif ev[0] == "prompt":
+                self.asking = ev[1]
                 self.prompt.emit(self.current, ev[1])
 
     def send(self, text):
@@ -146,6 +196,12 @@ class JobRunner(QObject):
             self._handle(self.parser.answered())
             self.line.emit(f'<i>&gt; {html.escape(text)}</i>', f"> {text}")
             self.proc.write((text + "\n").encode("utf-8"))
+            self._close_prompt()
+
+    def _close_prompt(self):
+        if self.asking:
+            self.asking = ""
+            self.promptClosed.emit()
 
     def stop(self):
         if not self.proc or self.proc.state() != QProcess.Running:
@@ -179,6 +235,8 @@ class JobRunner(QObject):
         self._read()
         self._handle(self.parser.flush())
         job = self.current
+        job.seconds = time.monotonic() - job.started if job.started else 0.0
+        self._close_prompt()
         if job.status != "stopped":
             ok = code == 0 or (job.success_text and job.saw_success)
             job.status = "done" if ok else "failed"

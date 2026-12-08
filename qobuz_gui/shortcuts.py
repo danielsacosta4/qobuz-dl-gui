@@ -5,15 +5,15 @@ import re
 
 # (keys, what they do) — also listed in Library tools
 SHORTCUTS = [
-    ("Ctrl+F", "Go to the search box"),
-    ("Ctrl+1 … Ctrl+8", "Switch tab"),
+    ("Ctrl+F", "Go to the search field"),
+    ("Ctrl+1 … Ctrl+4", "Go to Find, Downloads, Library or Settings"),
     ("Ctrl+D", "Download the selected search results"),
     ("Ctrl+Shift+C", "Copy the links of the selected search results"),
     ("Delete", "Hide the selected releases in Search (again to show them)"),
     ("Ctrl+V", "Queue the Qobuz links on the clipboard (when you're not typing in a box)"),
-    ("Ctrl+Return", "Send to library (Library tab)"),
-    ("F5", "Search again · rescan downloads · scan the library — depending on the tab"),
-    ("Esc", "Stop the running download (with the queue or log focused)"),
+    ("Ctrl+Return", "Send to library (Library → Ready to send)"),
+    ("F5", "Search again · rescan downloads · scan the library, depending on the page"),
+    ("Esc", "Stop the running download (with the Downloads list or the log focused)"),
     ("Ctrl+Q", "Quit"),
     ("Drag and drop", "Drop Qobuz links or a .txt list anywhere on the window to queue them"),
 ]
@@ -60,9 +60,9 @@ def install(win):
     """win: the MainWindow (tabs, search, library, health, activity …)."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QKeySequence
-    _key(win, "Ctrl+F", lambda: (win.tabs.setCurrentWidget(win.search), win.search.focus_search()))
-    for n in range(1, min(9, win.tabs.count() + 1)):
-        _key(win, f"Ctrl+{n}", lambda i=n - 1: win.tabs.setCurrentIndex(i))
+    _key(win, "Ctrl+F", lambda: (win.go_page("search"), win.search.focus_search()))
+    for n, place in enumerate(("find", "downloads", "library", "settings"), 1):
+        _key(win, f"Ctrl+{n}", lambda p=place: win.go_place(p))
     _key(win, "Ctrl+D", win.search.download_selected, win.search, Qt.WidgetWithChildrenShortcut)
     _key(win, "Ctrl+Shift+C", win.search.copy_selected, win.search, Qt.WidgetWithChildrenShortcut)
     _key(win, QKeySequence.Delete, win.search.hide_selected, win.search.table, Qt.WidgetShortcut)

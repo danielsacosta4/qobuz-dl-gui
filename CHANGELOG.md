@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.13.0 — beta (2026-12-08)
+
+The second part of the new look: the Downloads page.
+
+- **The queue is a list in groups**: Failed, Downloading, Waiting, Stopped and Finished, each with its count.
+  A download shows the album with the artist under it, the quality it asked for, and on the right how far it is
+  ("36% · 04. Inertia Creeps"), that it failed, or how long it took.
+- **What you can do with a download sits above the list** and only shows when it applies to the row you picked:
+  Retry, Move up, Move down, Remove, plus Clear finished, Stop and Stop all. Right-click has the same.
+  **Remove** now also works on finished and failed downloads, and **Pause after this download** is a tick box.
+  Beside it the app says where the queue stands: "2 of 5, about 6 min left" or "Paused, 3 waiting".
+- **Add links is a panel on the right** of the list: the box for links, Download, Paste, From a file…, then
+  Quality and Save to. The other options are behind **More…**; while they are folded away a line says which of
+  them are on ("Also on: no lyrics, 1 track at once (Safe mode)"), so nothing is switched on out of sight.
+- **Questions from the downloader are answered under the log**, with **No** and **Yes** buttons and a field for
+  any other answer, instead of in a window that blocked the app. The app still takes you to Downloads when a
+  question comes, and tells you through the tray when the window isn't in front.
+- **The log can be hidden** (Hide log, remembered). It opens by itself when the downloader asks something.
+- **Beside Search, a short version of the queue** appears while anything is listed: what is downloading with
+  its progress, what waits, what has ended, with Pause and Open. It only shows when the window is wide enough
+  to leave the results whole.
+- Starting Playlist sync or one of the Tools takes you to the Downloads list, where it runs.
+- When Qobuz requests are paused or the account is blocked, a notice across the top of every page says so and
+  holds the "I've been unblocked" button (it was a small label in the status bar).
+- The positions of the dividers (list and log, list and Add links) are remembered.
+- None of this adds Qobuz requests. 124 automatic tests.
+
+## 0.12.0 — beta (2026-12-08)
+
+The first part of the new look. Nothing about what the app does has changed; what you see and where things
+are has.
+
+- **A bar at the top instead of eight tabs.** The search field is always there, with **Find**, **Downloads**,
+  **Library** and the Settings button beside it. Each place has its pages on a strip underneath:
+  - Find: Search, and Discover when Safe mode is off.
+  - Downloads: Downloads (links, options, the queue and the log) and Playlist sync.
+  - Library: Ready to send, Missing albums (was Complete my artists) and Problems (was Library doctor).
+  - Settings: Settings and Tools (was Library tools).
+- **A Qobuz link typed or pasted into the search field is queued as a download** instead of searched for.
+- **Album covers.** Album results and artist pages show covers in a grid, grouped by type (Studio albums,
+  Live albums, Compilations, EPs…), oldest or newest first. Albums that aren't in your library are greyed and
+  carry a tick box: tick the ones you want and press **Download N albums**. A click shows the album's details,
+  Ctrl- and Shift-click pick several, a double-click downloads, and right-click has the same menu as before.
+  **List** (beside the order) brings back the table with every column; the choice is remembered. The covers are
+  the same number of image downloads as the small pictures in the list were, just a larger size.
+- An artist's page shows the name large, with "N of M studio albums in your library" under it.
+- **Light and dark theme** in the app's own colours, following your desktop, or fixed in Settings → App → Theme.
+  One amber button per screen marks the main action.
+- **Downloads are visible from anywhere**: the count sits beside "Downloads" in the bar and the status bar says
+  what is downloading. The queue and the log are on the Downloads page. If qobuz-dl asks a question, the app
+  takes you there.
+- The status bar only speaks up about what is out of the ordinary: it says "Safe mode off" rather than
+  "Safe mode".
+- Keyboard: **Ctrl+1 … Ctrl+4** go to Find, Downloads, Library and Settings (was Ctrl+1 … Ctrl+8 for the tabs).
+- Fixed: switching Safe mode on while looking at Discover left you on Settings instead of Search.
+- None of this adds Qobuz requests. 114 automatic tests.
+
+## 0.11.0 — beta (2026-11-26)
+
+- **Correct a studio-album list yourself.** In Compare (Library health → Complete my artists, and Search) you can
+  now **Add album…**, **Remove from list**, **Put back…**, **Use another Wikipedia page…** and **Undo my changes**
+  for an artist. Your corrections are kept per artist and used everywhere the list is: the counts in Complete my
+  artists, the Release column and the "N of M" count in Search, and Discover's latest album. An artist Wikipedia
+  has no list for can get one made of albums you add.
+- **Export missing…** (Complete my artists) saves the missing albums of the selected artists, or of every artist
+  shown, as a CSV or text file.
+- **Queue control**: **Retry** a failed or stopped download, move waiting jobs **↑ / ↓**, and **Pause after this
+  job** (also on right-click). The order is remembered when you close the app.
+- Under the hood: the Search tab's code is split into smaller files, and the in-app updater, list corrections,
+  export and queue are covered by automatic tests (106 in all).
+- None of this adds Qobuz requests.
+
 ## 0.10.1 — beta (2026-11-15)
 
 - **Safe mode, on by default** (Settings → Qobuz contact), to keep Qobuz traffic to the minimum. While it's on:

@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QEventLoop                     # noqa: E402
+from PySide6.QtCore import QEvent, QEventLoop             # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from qobuz_gui import cache, config, musicbrainz, navidrome, prefs, qobuz_guard, theme, updates, wikipedia  # noqa: E402
@@ -170,3 +170,6 @@ def make_window(env):
         win._shutdown()
         win.close()
     settle(0.2)
+    for win in made:                      # really gone, or every later theme change restyles all the old windows
+        win.deleteLater()
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)

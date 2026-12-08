@@ -1,17 +1,18 @@
-"""Download tab: URLs or a .txt list in, a qobuz-dl `dl` job out."""
+"""The "Add links" panel of Downloads: URLs or a .txt list in, a qobuz-dl `dl` job out."""
 
 import os
 import re
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from . import config, prefs, qobuz_guard
 from .jobs import Job
 
+MORE_OPTIONS = "download_more_options"
 URL_RE = re.compile(r"https?://\S+")
 ALBUM_ID_RE = re.compile(r"/album/(?:[^/?#]+/)*([0-9A-Za-z]+)(?:[/?#]|$)")
 RELEASE_TYPES = [("album", "Albums"), ("ep", "EPs"), ("single", "Singles"),
@@ -73,38 +74,71 @@ class DownloadTab(QWidget):
         self.index_provider = lambda: None   # set by the main window
         self.session = None
 
-        intro = QLabel("Paste Qobuz links (albums, tracks, artists, labels, playlists) or Last.fm "
-                       "playlist links, one per line.")
-        intro.setWordWrap(True)
-        self.urls = QPlainTextEdit()
-        self.urls.setPlaceholderText("https://play.qobuz.com/album/…\nhttps://open.qobuz.com/playlist/…")
-        self.urls.setAcceptDrops(True)
+        self.setObjectName("side")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setMinimumWidth(300)
 
-        self.btn_txt = QPushButton("Add a .txt list…")
-        self.btn_txt.setToolTip("A text file with one link per line. qobuz-dl marks finished links "
-                                "with [DONE] in the file, so an interrupted list resumes where it stopped.")
-        self.btn_paste = QPushButton("Paste")
+        title = QLabel("Add links")
+        title.setProperty("heading", True)
+        intro = QLabel("Qobuz or Last.fm links, one per line: albums, tracks, artists, labels, playlists.")
+        intro.setWordWrap(True)
+        intro.setProperty("muted", True)
+        self.urls = QPlainTextEdit()
+        self.urls.setPlaceholderText("https://play.qobuz.com/album/…")
+        self.urls.setAcceptDrops(True)
+        self.urls.setMinimumHeight(84)
+        self.urls.setMaximumHeight(120)
+        self.urls.setAccessibleName("Links to download")
+
         self.btn_go = QPushButton("Download")
         self.btn_go.setDefault(True)
-        self.btn_go.setMinimumWidth(140)
-
+        self.btn_paste = QPushButton("Paste")
+        self.btn_txt = QPushButton("From a file…")
+        self.btn_txt.setToolTip("A text file with one link per line. qobuz-dl marks finished links "
+                                "with [DONE] in the file, so an interrupted list resumes where it stopped.")
+        for b in (self.btn_paste, self.btn_txt):
+            b.setProperty("quiet", True)
+            b.setAutoDefault(False)
         url_buttons = QHBoxLayout()
+        url_buttons.setSpacing(4)
+        url_buttons.addWidget(self.btn_go)
+        url_buttons.addSpacing(4)
         url_buttons.addWidget(self.btn_paste)
         url_buttons.addWidget(self.btn_txt)
         url_buttons.addStretch(1)
-        url_buttons.addWidget(self.btn_go)
 
         # Where and how
+        opt_title = QLabel("Download options")
+        opt_title.setProperty("heading", True)
+        self.btn_more = QPushButton("More…")
+        self.btn_more.setProperty("quiet", True)
+        self.btn_more.setCheckable(True)
+        self.btn_more.setAutoDefault(False)
+        self.btn_more.setToolTip("Options for these downloads only; Settings holds the ones that always apply")
+        opt_head = QHBoxLayout()
+        opt_head.addWidget(opt_title)
+        opt_head.addStretch(1)
+        opt_head.addWidget(self.btn_more)
+
         self.quality = quality_combo()
+        self.quality.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.quality.setMinimumContentsLength(12)
         self.folder = FolderPicker("Download folder")
         basics = QFormLayout()
+        basics.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        basics.setVerticalSpacing(4)
         basics.addRow("Quality", self.quality)
         basics.addRow("Save to", self.folder)
+        self.options_note = QLabel("")
+        self.options_note.setWordWrap(True)
+        self.options_note.setProperty("muted", True)
 
         # Options for this download (override config.ini for this run only)
         self.albums_only = QCheckBox("Skip singles, EPs and VA releases")
-        self.smart = QCheckBox("Smart discography (filter duplicates, deluxe, live)")
-        self.booklet = QCheckBox("Booklet, cover and PDFs only (no audio)")
+        self.smart = QCheckBox("Smart discography")
+        self.smart.setToolTip("For artist links: filter duplicates, deluxe editions and live albums")
+        self.booklet = QCheckBox("Booklet, cover and PDFs only")
+        self.booklet.setToolTip("No audio is downloaded")
         self.no_lyrics = QCheckBox("No lyrics")
         self.no_m3u = QCheckBox("No .m3u for playlists")
         self.multi_tags = QCheckBox("Multi-value tags")
@@ -121,45 +155,74 @@ class DownloadTab(QWidget):
         self.workers.setRange(0, 16)
         self.workers.setSpecialValueText("from settings")
         self.workers.setToolTip("Parallel track downloads")
-        self.blacklist = FolderPicker("Blacklist file (optional)", file_mode=True,
+        self.blacklist = FolderPicker("Optional", file_mode=True,
                                       file_filter="Text files (*.txt);;All files (*)")
         self.label_filter = QLineEdit()
-        self.label_filter.setPlaceholderText("Only releases from this label (name or label URL)")
+        self.label_filter.setPlaceholderText("Label name or label link")
 
-        opts = QGridLayout()
         boxes = [self.albums_only, self.smart, self.booklet, self.no_lyrics, self.no_m3u,
                  self.multi_tags, self.pl_albums, self.no_db, self.with_credits]
-        for i, box in enumerate(boxes):
-            opts.addWidget(box, i // 3, i % 3)
-        row = (len(boxes) + 2) // 3
         small = QFormLayout()
+        small.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        small.setVerticalSpacing(4)
         small.addRow("Delay between tracks", self.delay)
-        small.addRow("Parallel downloads", self.workers)
-        small.addRow("Blacklist", self.blacklist)
-        small.addRow("Label filter", self.label_filter)
-        opts.addLayout(small, row, 0, 1, 3)
-        opt_box = QGroupBox("Options for this download")
-        opt_box.setLayout(opts)
+        small.addRow("Tracks at once", self.workers)
+        small.addRow("Blacklist file", self.blacklist)
+        small.addRow("Only this label", self.label_filter)
 
         # Artist discographies
         self.types = {}
-        types_row = QHBoxLayout()
-        for key, label in RELEASE_TYPES:
+        types_title = QLabel("From artist links, download")
+        types_grid = QGridLayout()
+        types_grid.setContentsMargins(0, 0, 0, 0)
+        for n, (key, label) in enumerate(RELEASE_TYPES):
             cb = QCheckBox(label)
             cb.setChecked(True)
             self.types[key] = cb
-            types_row.addWidget(cb)
-        types_row.addStretch(1)
-        types_box = QGroupBox("Artist links: release types to download")
-        types_box.setLayout(types_row)
+            types_grid.addWidget(cb, n // 2, n % 2)
 
-        lay = QVBoxLayout(self)
+        self.more = QWidget()
+        m_lay = QVBoxLayout(self.more)
+        m_lay.setContentsMargins(0, 4, 0, 0)
+        m_lay.setSpacing(8)
+        for box in boxes:
+            m_lay.addWidget(box)
+        m_lay.addSpacing(4)
+        m_lay.addLayout(small)
+        m_lay.addSpacing(4)
+        m_lay.addWidget(types_title)
+        m_lay.addLayout(types_grid)
+
+        rule = QFrame()
+        rule.setFrameShape(QFrame.HLine)
+        rule.setFixedHeight(1)
+        rule.setStyleSheet("background: palette(midlight); border: 0;")
+
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(16, 14, 16, 16)
+        lay.setSpacing(8)
+        lay.addWidget(title)
         lay.addWidget(intro)
-        lay.addWidget(self.urls, 1)
+        lay.addWidget(self.urls)
         lay.addLayout(url_buttons)
+        lay.addSpacing(8)
+        lay.addWidget(rule)
+        lay.addSpacing(4)
+        lay.addLayout(opt_head)
         lay.addLayout(basics)
-        lay.addWidget(opt_box)
-        lay.addWidget(types_box)
+        lay.addWidget(self.options_note)
+        lay.addWidget(self.more)
+        lay.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(inner)
+        inner.setAutoFillBackground(False)
+        scroll.viewport().setAutoFillBackground(False)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(1, 0, 0, 0)
+        outer.addWidget(scroll)
 
         self.btn_go.clicked.connect(self._download)
         self.btn_txt.clicked.connect(self._add_txt)
@@ -173,6 +236,41 @@ class DownloadTab(QWidget):
             spin.valueChanged.connect(self._save_options)
         self.blacklist.changed.connect(self._save_options)
         self.label_filter.textChanged.connect(self._save_options)
+        self.btn_more.toggled.connect(self._show_more)
+        self.btn_more.setChecked(prefs.get_bool(MORE_OPTIONS, False))
+        self._show_more(self.btn_more.isChecked(), remember=False)
+
+    def _show_more(self, on, remember=True):
+        self.more.setVisible(on)
+        self.btn_more.setText("Fewer" if on else "More…")
+        if remember:
+            prefs.set_value(MORE_OPTIONS, bool(on))
+        self._render_note()
+
+    def options_text(self):
+        """The options that are switched on, in words, so they are not forgotten while the list is folded away."""
+        parts = [cb.text().lower() for cb in self._option_boxes().values() if cb.isChecked()]
+        safe = prefs.safe_mode()
+        delay = max(self.delay.value(), prefs.SAFE_DELAY) if safe else self.delay.value()
+        if delay:
+            parts.append(f"{delay} s between tracks" + (" (Safe mode)" if safe and delay != self.delay.value() else ""))
+        if safe:
+            parts.append("1 track at once (Safe mode)")
+        elif self.workers.value():
+            parts.append(f"{self.workers.value()} tracks at once")
+        if self.blacklist.text():
+            parts.append("a blacklist file")
+        if self.label_filter.text().strip():
+            parts.append(f"only the label {self.label_filter.text().strip()}")
+        off = [label.lower() for key, label in RELEASE_TYPES if not self.types[key].isChecked()]
+        if off:
+            parts.append("from artist links, no " + ", ".join(off))
+        return ", ".join(parts)
+
+    def _render_note(self):
+        text = self.options_text()
+        self.options_note.setText(("Also on: " + text + ".") if text else "")
+        self.options_note.setVisible(bool(text) and not self.btn_more.isChecked())
 
     def _option_boxes(self):
         return {"albums_only": self.albums_only, "smart": self.smart, "booklet": self.booklet,
@@ -180,6 +278,7 @@ class DownloadTab(QWidget):
                 "pl_albums": self.pl_albums, "no_db": self.no_db, "with_credits": self.with_credits}
 
     def _save_options(self, *_):
+        self._render_note()
         prefs.set_json(prefs.DOWNLOAD_OPTIONS, {
             "boxes": {k: cb.isChecked() for k, cb in self._option_boxes().items()},
             "types": {k: cb.isChecked() for k, cb in self.types.items()},
@@ -202,6 +301,8 @@ class DownloadTab(QWidget):
         cfg = config.load()
         set_quality(self.quality, config.get(cfg, "default_quality", "27"))
         self.folder.setText(config.get(cfg, "directory") or config.get(cfg, "default_folder") or "")
+        if hasattr(self, "more"):
+            self._render_note()                # Safe mode may have changed
 
     # ---- actions -------------------------------------------------------------
     def _paste(self):
@@ -302,8 +403,8 @@ class DownloadTab(QWidget):
         one = len(owned) == 1
         box.setText(f"{'This album is' if one else f'{len(owned)} of these albums are'} already in your library:"
                     f"\n\n{names}{more}")
-        box.setInformativeText("Download anyway if you want a better quality or another edition — the Library "
-                               "tab will then offer to replace the old copy.")
+        box.setInformativeText("Download anyway if you want a better quality or another edition — Library → "
+                               "Ready to send will then offer to replace the old copy.")
         anyway = box.addButton("Download anyway", QMessageBox.AcceptRole)
         skip = None
         if len(owned) < len(entries):
