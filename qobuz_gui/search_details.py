@@ -23,7 +23,7 @@ class DetailsMixin:
         rows = self._selected_rows()
         if len(rows) != 1:
             self.details.setHtml(self._empty_details() if not rows else self._selection_summary(rows))
-            self.btn_detail_dl.setEnabled(False)
+            self._detail_download_on(False)
             self._details_for = None
             return
         row = self._row(rows[0])
@@ -32,18 +32,18 @@ class DetailsMixin:
         if row["kind"] == "artists":
             self.details.setHtml(f"<h3>{html.escape(row['title'])}</h3><p>{html.escape(row['release'])}</p>"
                                  "<p style='color:gray'>Double-click to browse the releases.</p>")
-            self.btn_detail_dl.setEnabled(False)
+            self._detail_download_on(False)
             return
         if row["kind"] == "playlists":
             self.details.setHtml(f"<h3>{html.escape(row['title'])}</h3><p>{html.escape(row['artist'])}</p>"
                                  f"<p>{html.escape(row['release'])}</p>")
-            self.btn_detail_dl.setEnabled(False)
+            self._detail_download_on(False)
             return
         album_id = row.get("album_id")
         if not album_id:
             return
         self._details_for = album_id
-        self.btn_detail_dl.setEnabled(True)
+        self._detail_download_on(True)
         self.btn_detail_load.setVisible(False)
         if prefs.safe_mode() and album_id not in self.album_cache and self._forced_details != album_id \
                 and cache.get("qobuz_album", album_id, ALBUM_TTL) is None:

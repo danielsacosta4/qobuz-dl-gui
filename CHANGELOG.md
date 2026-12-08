@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.14.0 — beta (2026-12-08)
+
+The third part of the new look: the Search page now follows the design.
+
+- **Artists, Albums, Tracks and Playlists are tabs** under the search field, with Show 50 and Favourites on the
+  right. Picking a tab searches again for what is typed. Artists comes first, since that is how you search.
+- **An artist's page has a proper heading**: the name large, "N of M studio albums in your library" under it, and
+  Download discography and the amber **Download N albums** button beside it. Back and where you came from sit above.
+- **The release types are buttons with counts** ("Studio albums 6", "Compilations 2"), instead of a row of tick
+  boxes. Types with nothing in them don't show.
+- **Wikipedia | Qobuz** for the studio-album list is a pair of buttons beside them, with **Compare lists…**.
+  **Oldest | Newest** sits next to them while covers are shown.
+- **The View menu** holds Covers or List and the filters you rarely change: Prefer explicit versions, Official
+  releases only, Show releases I've hidden.
+- **The details panel only opens when you pick something**, so the covers get the whole width. It can be closed
+  with ✕, and holds Open on Qobuz and Copy links.
+- **The page says what to do** before the first search, when nothing is found, and when the filters hide
+  everything.
+- The MusicBrainz note is one short line, and only when something is worth saying.
+- Margins all round, a line under the results with how many are shown and a hint for what you are looking at.
+- None of this adds Qobuz requests. 130 automatic tests.
+
 ## 0.13.0 — beta (2026-12-08)
 
 The second part of the new look: the Downloads page.

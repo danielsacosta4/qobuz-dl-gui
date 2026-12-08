@@ -3,10 +3,10 @@
 import html
 
 from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QBrush, QColor, QDesktopServices, QIcon, QPixmap
+from PySide6.QtGui import QActionGroup, QBrush, QColor, QDesktopServices, QIcon, QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
     QPushButton, QSpinBox, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout,
     QWidget,
 )
@@ -16,12 +16,20 @@ from .client import run_async
 from .search_common import COVER_TTL, THUMB, WEB_URL, _image, _quality
 from .search_details import DetailsMixin
 from .search_studio import StudioListMixin
-from .tiles import TILE, TileView
+from .tiles import PLURAL, TILE, TileView
 
 SEARCH_VIEW = "search_view"       # prefs: "covers" (default) or "list", for album results
 SEARCH_ORDER = "search_order"     # prefs: "oldest" (default) or "newest", in the Covers view
 
 KINDS = [("albums", "Albums"), ("tracks", "Tracks"), ("artists", "Artists"), ("playlists", "Playlists")]
+HINTS = {
+    "covers": "Tick covers to pick albums, then Download. A double-click downloads; right-click for more.",
+    "albums": "Ctrl- and Shift-click pick several. A double-click downloads; right-click for more.",
+    "tracks": "Ctrl- and Shift-click pick several. A double-click downloads; right-click for more.",
+    "artists": "Double-click an artist to see their releases.",
+    "playlists": "A double-click downloads the playlist.",
+}
+TAB_ORDER = [("artists", "Artists"), ("albums", "Albums"), ("tracks", "Tracks"), ("playlists", "Playlists")]
 COLUMNS = ["", "Title", "Artist", "Release", "Official", "Edition", "Explicit", "Year", "Quality", "Have"]
 (C_ICON, C_TITLE, C_ARTIST, C_RELEASE, C_OFFICIAL, C_EDITION, C_EXPLICIT, C_YEAR, C_QUALITY,
  C_HAVE) = range(len(COLUMNS))
@@ -67,6 +75,30 @@ def row_for(item, kind):
     )
 
 
+def _segmented(choices, on_click):
+    """Two or three buttons side by side, one of them down: [(label, value)] -> (widget, {value: button})."""
+    box = QWidget()
+    box.setObjectName("segmented")
+    box.setAttribute(Qt.WA_StyledBackground, True)
+    lay = QHBoxLayout(box)
+    lay.setContentsMargins(2, 2, 2, 2)
+    lay.setSpacing(2)
+    group = QButtonGroup(box)
+    buttons = {}
+    for label, value in choices:
+        b = QPushButton(label)
+        b.setCheckable(True)
+        b.setProperty("seg", True)
+        b.setAutoDefault(False)
+        b.setCursor(Qt.PointingHandCursor)
+        b.clicked.connect(lambda _c=False, v=value: on_click(v))
+        group.addButton(b)
+        buttons[value] = b
+        lay.addWidget(b)
+    box._group = group
+    return box, buttons
+
+
 class SearchTab(StudioListMixin, DetailsMixin, QWidget):
     def __init__(self, session, download_tab, status, index_provider, parent=None):
         super().__init__(parent)
@@ -98,96 +130,188 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self._details_html = ""
         self.link_handler = None      # set by the window: what to do with Qobuz links typed into the search field
 
-        # --- search bar
+        # --- what to look for: the result types as tabs, how many, and your favourites
         self.query = QLineEdit()
         self.query.setPlaceholderText("Search Qobuz…")
         self.query.setClearButtonEnabled(True)
-        self.kind = QComboBox()
+        self.kind = QComboBox()                      # holds the choice; the tabs below show it
         for key, label in KINDS:
             self.kind.addItem(label, key)
+        self.kind.hide()
         self.limit = QSpinBox()
         self.limit.setRange(5, 500)
         self.limit.setValue(50)
-        self.limit.setPrefix("max ")
+        self.limit.setPrefix("Show ")
+        self.limit.setToolTip("How many results to ask Qobuz for")
         self.btn_search = QPushButton("Search")
-        self.btn_favs = QPushButton("My favourites")
-        self.btn_favs.setToolTip("Show your Qobuz favourites of the selected type")
-        bar = QHBoxLayout()
-        bar.addWidget(self.query, 4)
-        bar.addWidget(self.kind)
-        bar.addWidget(self.limit)
-        bar.addWidget(self.btn_search)
-        bar.addWidget(self.btn_favs)
+        self.btn_search.hide()                       # Enter in the search field at the top does this
+        self.btn_favs = QPushButton("Favourites")
+        self.btn_favs.setToolTip("Show your Qobuz favourites of this type")
+        self.kind_tabs = {}
+        self._kind_group = QButtonGroup(self)
+        tabs_bar = QWidget()
+        tabs_bar.setObjectName("subbar")
+        tabs_bar.setAttribute(Qt.WA_StyledBackground, True)
+        tabs_bar.setFixedHeight(44)
+        bar = QHBoxLayout(tabs_bar)
+        bar.setContentsMargins(16, 0, 16, 0)
+        bar.setSpacing(0)
+        for n, (key, label) in enumerate(TAB_ORDER):
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.setProperty("strip", True)
+            b.setFocusPolicy(Qt.TabFocus)
+            b.setAutoDefault(False)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _c=False, k=key: self._kind_tab_clicked(k))
+            self._kind_group.addButton(b)
+            self.kind_tabs[key] = b
+            bar.addWidget(b)
         bar.addStretch(1)
+        bar.addWidget(self.limit)
+        bar.addSpacing(8)
+        bar.addWidget(self.btn_favs)
+        self.kind.currentIndexChanged.connect(lambda _i: self._sync_kind_tabs())
+        self.kind.setCurrentIndex(self.kind.findData("artists"))
+        self._sync_kind_tabs()
 
-        # --- heading + filters
+        # --- the heading: where you are, the name large, the facts under it, and the main actions
         self.btn_back = QPushButton("← Back")
+        self.btn_back.setProperty("quiet", True)
         self.btn_back.setEnabled(False)
+        self.crumb = QLabel("")
+        self.crumb.setProperty("muted", True)
         self.heading = QLabel("")
+        self.heading.setTextFormat(Qt.RichText)
+        self.heading.setWordWrap(True)
         self.btn_discog = QPushButton("Download discography")
         self.btn_discog.setToolTip("Queue every release shown below (the type filters and explicit preference apply)")
         self.btn_discog.setVisible(False)
+        self.btn_queue = QPushButton("Download selected")
+        self.btn_queue.setDefault(True)
+        self.btn_queue.setEnabled(False)
+        crumb_row = QHBoxLayout()
+        crumb_row.setSpacing(6)
+        crumb_row.addWidget(self.btn_back)
+        crumb_row.addWidget(self.crumb, 1)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
+        title_row.addWidget(self.heading, 1)
+        title_row.addWidget(self.btn_discog, 0, Qt.AlignBottom)
+        title_row.addWidget(self.btn_queue, 0, Qt.AlignBottom)
+
+        # --- the release types as buttons with counts; the list, the order and the view beside them
+        self.type_boxes = {}
+        chips = QHBoxLayout()
+        chips.setSpacing(6)
+        for kind in classify.KINDS:
+            cb = QPushButton(PLURAL.get(kind, kind))
+            cb.setCheckable(True)
+            cb.setChecked(True)
+            cb.setProperty("chip", True)
+            cb.setAutoDefault(False)
+            cb.setCursor(Qt.PointingHandCursor)
+            cb.setToolTip(f"Show or hide {PLURAL.get(kind, kind).lower()}")
+            cb.toggled.connect(self._refilter)
+            self.type_boxes[kind] = cb
+            chips.addWidget(cb)
+        chips.addStretch(1)
+
+        # the studio-album list: Wikipedia's or Qobuz's (the combo box holds the choice, the two buttons show it)
         self.studio_box = QComboBox()
         self.studio_box.addItem("Studio albums: Qobuz", studio.QOBUZ)
         self.studio_box.addItem("Studio albums: Wikipedia", studio.WIKI)
-        self.studio_box.setToolTip("Which list decides what counts as a studio album for this artist — the one "
-                                   "with the most results (remembered per artist)")
-        self.studio_box.setVisible(False)
-        self.btn_compare = QPushButton("Compare…")
-        self.btn_compare.setToolTip("Qobuz's and Wikipedia's studio albums side by side")
+        self.studio_box.hide()
+        self.studio_seg, self.studio_buttons = _segmented([("Wikipedia", studio.WIKI), ("Qobuz", studio.QOBUZ)],
+                                                          self._studio_seg_clicked)
+        self.studio_seg.setToolTip("Which list decides what counts as a studio album for this artist "
+                                   "(remembered per artist)")
+        self.studio_seg.setVisible(False)
+        self.btn_compare = QPushButton("Compare lists…")
+        self.btn_compare.setProperty("quiet", True)
+        self.btn_compare.setToolTip("Qobuz's and Wikipedia's studio albums side by side; correct the list there")
         self.btn_compare.setVisible(False)
-        head = QHBoxLayout()
-        head.addWidget(self.btn_back)
-        head.addWidget(self.heading, 1)
-        head.addWidget(self.studio_box)
-        head.addWidget(self.btn_compare)
-        head.addWidget(self.btn_discog)
+        chips.addWidget(self.studio_seg)
+        chips.addWidget(self.btn_compare)
+        chips.addSpacing(8)
 
-        self.type_boxes = {}
-        filters = QHBoxLayout()
-        filters.addWidget(QLabel("Show:"))
-        for kind in classify.KINDS:
-            cb = QCheckBox(kind)
-            cb.setChecked(True)
-            cb.toggled.connect(self._refilter)
-            self.type_boxes[kind] = cb
-            filters.addWidget(cb)
-        filters.addSpacing(16)
-        self.prefer_explicit = QCheckBox("Prefer explicit")
-        self.prefer_explicit.setToolTip("Hide a clean release when its explicit version is listed. "
-                                        "Releases that only exist clean stay.")
-        self.prefer_explicit.setChecked(prefs.get_bool(prefs.PREFER_EXPLICIT, True))
-        self.prefer_explicit.toggled.connect(self._refilter)
-        filters.addWidget(self.prefer_explicit)
-        self.official_only = QCheckBox("Official only")
-        self.official_only.setToolTip("On artist pages: hide releases MusicBrainz lists as bootlegs or doesn't "
-                                      "know at all (radio broadcasts, unofficial compilations…)")
-        self.official_only.setChecked(prefs.get_bool(prefs.MB_OFFICIAL_ONLY, True))
-        self.official_only.toggled.connect(self._refilter)
-        filters.addWidget(self.official_only)
-        self.show_hidden = QCheckBox("Show hidden")
-        self.show_hidden.setToolTip("Show releases and labels you've hidden (right-click to unhide them)")
-        self.show_hidden.toggled.connect(self._refilter)
-        filters.addWidget(self.show_hidden)
-        filters.addStretch(1)
         self.order_box = QComboBox()
         self.order_box.addItem("Oldest first", "oldest")
         self.order_box.addItem("Newest first", "newest")
         self.order_box.setCurrentIndex(max(0, self.order_box.findData(prefs.get_str(SEARCH_ORDER, "oldest"))))
-        self.order_box.setToolTip("The order of the covers inside each group")
+        self.order_box.hide()
+        self.order_seg, self.order_buttons = _segmented([("Oldest", "oldest"), ("Newest", "newest")],
+                                                        self._order_seg_clicked)
+        self.order_seg.setToolTip("The order of the covers inside each group")
         self.view_box = QComboBox()
         self.view_box.addItem("Covers", "covers")
         self.view_box.addItem("List", "list")
         self.view_box.setCurrentIndex(max(0, self.view_box.findData(prefs.get_str(SEARCH_VIEW, "covers"))))
-        self.view_box.setToolTip("Album results as covers, or as a list with every column")
-        filters.addWidget(self.order_box)
-        filters.addWidget(self.view_box)
-        self.count_label = QLabel("")
-        self.count_label.setEnabled(False)
-        filters.addWidget(self.count_label)
+        self.view_box.hide()
 
-        # --- results table
+        # filters that are set once and left alone: in the View menu
+        self.prefer_explicit = QCheckBox("Prefer explicit versions")
+        self.prefer_explicit.setChecked(prefs.get_bool(prefs.PREFER_EXPLICIT, True))
+        self.official_only = QCheckBox("Official releases only")
+        self.official_only.setChecked(prefs.get_bool(prefs.MB_OFFICIAL_ONLY, True))
+        self.show_hidden = QCheckBox("Show releases I've hidden")
+        for cb in (self.prefer_explicit, self.official_only, self.show_hidden):
+            cb.hide()
+            cb.toggled.connect(self._refilter)
+        self.btn_view = QPushButton("View")
+        self.btn_view.setProperty("menu", True)
+        self.btn_view.setToolTip("Covers or list, and the filters you rarely change")
+        self.view_menu = QMenu(self)
+        group = QActionGroup(self)
+        self.view_actions = {}
+        for key, label in (("covers", "Covers"), ("list", "List with every column")):
+            a = self.view_menu.addAction(label)
+            a.setCheckable(True)
+            a.setData(key)
+            group.addAction(a)
+            a.triggered.connect(lambda _c=False, k=key: self._view_menu_chosen(k))
+            self.view_actions[key] = a
+        self.view_menu.addSeparator()
+        self.filter_actions = {}
+        tips = {self.prefer_explicit: "Hide a clean release when its explicit version is listed. Releases that only "
+                                      "exist clean stay.",
+                self.official_only: "On artist pages: hide releases MusicBrainz lists as bootlegs or doesn't know at "
+                                    "all (radio broadcasts, unofficial compilations…)",
+                self.show_hidden: "Show releases and labels you've hidden (right-click to unhide them)"}
+        for cb, tip in tips.items():
+            a = self.view_menu.addAction(cb.text())
+            a.setCheckable(True)
+            a.setChecked(cb.isChecked())
+            a.setToolTip(tip)
+            a.toggled.connect(cb.setChecked)
+            cb.toggled.connect(a.setChecked)
+            self.filter_actions[cb] = a
+        self.view_menu.setToolTipsVisible(True)
+        self.btn_view.setMenu(self.view_menu)
+        chips.addWidget(self.order_seg)
+        chips.addWidget(self.btn_view)
+        self._sync_view_controls()
+
+        self.mb_label = QLabel(musicbrainz.LIMITATION)
+        self.mb_label.setProperty("muted", True)
+        self.mb_label.setWordWrap(True)
+        self.mb_label.setVisible(False)
+
+        head = QWidget()
+        h_lay = QVBoxLayout(head)
+        h_lay.setContentsMargins(16, 10, 16, 12)
+        h_lay.setSpacing(6)
+        h_lay.addLayout(crumb_row)
+        h_lay.addLayout(title_row)
+        h_lay.addSpacing(4)
+        h_lay.addLayout(chips)
+        h_lay.addWidget(self.mb_label)
+        self.head = head
+        self.chips_row = chips
+
+        # --- results: the list, the covers, or a message when there is nothing to show
         self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setObjectName("results")
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -200,68 +324,109 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(C_ICON, QHeaderView.Fixed)
-        self.table.setColumnWidth(C_ICON, THUMB + 12)
+        self.table.setColumnWidth(C_ICON, THUMB + 16)
         hh.setSectionResizeMode(C_TITLE, QHeaderView.Stretch)
         for c in range(C_ARTIST, len(COLUMNS)):
             hh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
         self.table.horizontalHeaderItem(C_HAVE).setToolTip(
             "✔ = found in your library folder · ↓ = in qobuz-dl's download history")
 
-        # --- details panel
-        self.details = QTextBrowser()
-        self.details.setOpenExternalLinks(True)
-        self.details.setMinimumWidth(300)
-        self.details.setHtml(self._empty_details())
-        self.btn_detail_dl = QPushButton("Download this album")
-        self.btn_detail_dl.setEnabled(False)
-        self.btn_detail_load = QPushButton("Load details (1 Qobuz request)")
-        self.btn_detail_load.setVisible(False)
-        det_box = QVBoxLayout()
-        det_box.setContentsMargins(0, 0, 0, 0)
-        det_box.addWidget(self.details, 1)
-        det_box.addWidget(self.btn_detail_load)
-        det_box.addWidget(self.btn_detail_dl)
-        det_widget = QWidget()
-        det_widget.setLayout(det_box)
-
         self.tiles = TileView()
+        self.tiles.setObjectName("results")
+        self.empty = QLabel()
+        self.empty.setObjectName("empty")
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setWordWrap(True)
+        self.empty.setTextFormat(Qt.RichText)
         self.views = QStackedWidget()
         self.views.addWidget(self.table)
         self.views.addWidget(self.tiles)
+        self.views.addWidget(self.empty)
 
-        split = QSplitter(Qt.Horizontal)
-        split.addWidget(self.views)
-        split.addWidget(det_widget)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 1)
-        split.setSizes([800, 340])
-
-        # --- actions
-        self.hint = QLabel("Double-click an artist to browse their releases, or anything else to download it. "
-                           "Ctrl/Shift-click to pick several.")
-        self.hint.setWordWrap(True)
-        self.hint.setEnabled(False)
+        # --- details: a panel on the right while something is selected
+        self.details = QTextBrowser()
+        self.details.setObjectName("details")
+        self.details.setOpenExternalLinks(True)
+        self.details.setHtml(self._empty_details())
+        self.btn_detail_dl = QPushButton("Download this album")
+        self.btn_detail_dl.setEnabled(False)
+        self.btn_detail_dl.setVisible(False)
+        self.btn_detail_load = QPushButton("Load details (1 Qobuz request)")
+        self.btn_detail_load.setVisible(False)
         self.btn_open = QPushButton("Open on Qobuz")
         self.btn_copy = QPushButton("Copy links")
-        self.btn_queue = QPushButton("Download selected")
-        self.btn_queue.setDefault(True)
-        actions = QHBoxLayout()
-        actions.addWidget(self.hint, 1)
-        actions.addWidget(self.btn_open)
-        actions.addWidget(self.btn_copy)
-        actions.addWidget(self.btn_queue)
+        det_title = QLabel("Details")
+        det_title.setProperty("heading", True)
+        self.btn_close_details = QPushButton("✕")
+        self.btn_close_details.setProperty("quiet", True)
+        self.btn_close_details.setToolTip("Close the details (they open again when you pick something else)")
+        self.btn_close_details.setFixedWidth(30)
+        det_head = QHBoxLayout()
+        det_head.setContentsMargins(16, 10, 8, 0)
+        det_head.addWidget(det_title)
+        det_head.addStretch(1)
+        det_head.addWidget(self.btn_close_details)
+        det_buttons = QHBoxLayout()
+        det_buttons.setSpacing(6)
+        det_buttons.addWidget(self.btn_open)
+        det_buttons.addWidget(self.btn_copy)
+        det_buttons.addStretch(1)
+        det_foot = QVBoxLayout()
+        det_foot.setContentsMargins(16, 6, 16, 14)
+        det_foot.setSpacing(6)
+        det_foot.addWidget(self.btn_detail_load)
+        det_foot.addWidget(self.btn_detail_dl)
+        det_foot.addLayout(det_buttons)
+        det_box = QVBoxLayout()
+        det_box.setContentsMargins(1, 0, 0, 0)
+        det_box.setSpacing(0)
+        det_box.addLayout(det_head)
+        det_box.addWidget(self.details, 1)
+        det_box.addLayout(det_foot)
+        self.details_panel = QWidget()
+        self.details_panel.setObjectName("side")
+        self.details_panel.setAttribute(Qt.WA_StyledBackground, True)
+        self.details_panel.setLayout(det_box)
+        self.details_panel.setMinimumWidth(280)
+        self.details_panel.setVisible(False)
+        self._details_closed = False
+
+        split = QSplitter(Qt.Horizontal)
+        split.setHandleWidth(1)
+        split.setChildrenCollapsible(False)
+        split.addWidget(self.views)
+        split.addWidget(self.details_panel)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 1)
+        split.setSizes([900, 320])
+
+        # --- the line under the results
+        self.hint = QLabel("")
+        self.hint.setProperty("muted", True)
+        self.count_label = QLabel("")
+        self.count_label.setProperty("muted", True)
+        foot = QWidget()
+        foot.setObjectName("foot")
+        foot.setAttribute(Qt.WA_StyledBackground, True)
+        foot.setFixedHeight(30)
+        f_lay = QHBoxLayout(foot)
+        f_lay.setContentsMargins(16, 0, 16, 0)
+        f_lay.addWidget(self.count_label)
+        f_lay.addStretch(1)
+        f_lay.addWidget(self.hint)
 
         lay = QVBoxLayout(self)
-        lay.addLayout(bar)
-        lay.addLayout(head)
-        lay.addLayout(filters)
-        self.mb_label = QLabel(musicbrainz.LIMITATION)
-        self.mb_label.setWordWrap(True)
-        self.mb_label.setEnabled(False)
-        self.mb_label.setVisible(False)
-        lay.addWidget(self.mb_label)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(tabs_bar)
+        lay.addWidget(head)
         lay.addWidget(split, 1)
-        lay.addLayout(actions)
+        lay.addWidget(foot)
+        for cb in self.type_boxes.values():
+            cb.hide()
+        self.btn_view.hide()
+        self.head.hide()
+        self._show_empty()
 
         self._detail_timer = QTimer(self)
         self._detail_timer.setSingleShot(True)
@@ -277,6 +442,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.btn_back.clicked.connect(self.back)
         self.btn_discog.clicked.connect(self.download_discography)
         self.studio_box.activated.connect(self._studio_chosen)
+        self.btn_close_details.clicked.connect(self._close_details)
         self.btn_compare.clicked.connect(self._compare)
         self.btn_detail_dl.clicked.connect(self._download_detail_album)
         self.btn_detail_load.clicked.connect(self._load_details_now)
@@ -286,15 +452,79 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.view_box.activated.connect(self._view_chosen)
         self.order_box.activated.connect(self._view_chosen)
+        self.view_box.currentIndexChanged.connect(lambda _i: self._sync_view_controls())
+        self.order_box.currentIndexChanged.connect(lambda _i: self._sync_view_controls())
         canvas = self.tiles.canvas
         canvas.picked.connect(self._tile_picked)
         canvas.ranged.connect(self._tile_ranged)
         canvas.opened.connect(lambda i: self._double_clicked(self._table_row(i), 0))
         canvas.menuAsked.connect(self._tile_menu)
 
+    # ---- the controls that stand for a hidden combo box ---------------------------------
+    def _sync_kind_tabs(self):
+        key = self.kind.currentData()
+        for k, b in self.kind_tabs.items():
+            b.setChecked(k == key)
+
+    def _kind_tab_clicked(self, key):
+        self.kind.setCurrentIndex(self.kind.findData(key))
+        if len(self.query.text().strip()) >= 2 and not shortcuts.links_in(self.query.text()):
+            self.search()
+
+    def _studio_seg_clicked(self, source):
+        self.studio_box.setCurrentIndex(self.studio_box.findData(source))
+        self._studio_chosen(self.studio_box.currentIndex())
+
+    def _sync_studio_seg(self):
+        source = self.studio_box.currentData()
+        for value, b in self.studio_buttons.items():
+            b.setChecked(value == source)
+
+    def _order_seg_clicked(self, value):
+        self.order_box.setCurrentIndex(self.order_box.findData(value))
+        self._view_chosen()
+
+    def _view_menu_chosen(self, key):
+        self.view_box.setCurrentIndex(self.view_box.findData(key))
+        self._view_chosen()
+
+    def _sync_view_controls(self):
+        for key, a in self.view_actions.items():
+            a.setChecked(self.view_box.currentData() == key)
+        for value, b in self.order_buttons.items():
+            b.setChecked(self.order_box.currentData() == value)
+        covers = self._covers_on()
+        self.order_seg.setEnabled(covers)
+        self.order_seg.setVisible(covers)
+        self.view_actions["covers"].setEnabled(self.view_box.isEnabled())
+        self.view_actions["list"].setEnabled(self.view_box.isEnabled())
+        for cb, a in self.filter_actions.items():
+            a.setEnabled(cb.isEnabled())
+
+    def _show_empty(self, title="", text=""):
+        """The results area as a message: before the first search, or when nothing matches."""
+        if not title:
+            title = "Find music"
+            text = ("Search for an artist, an album or a track in the field at the top, or paste a Qobuz link "
+                    "there to download it.")
+        t = theme.T
+        self.empty.setText(f"<div style='font-size:17px; font-weight:600; color:{t['text']}'>{html.escape(title)}</div>"
+                           f"<p style='color:{t['text2']}'>{html.escape(text)}</p>")
+        self.views.setCurrentWidget(self.empty)
+
+    def _detail_download_on(self, on):
+        """"Download this album" is there only when the details show one album you can download."""
+        self.btn_detail_dl.setEnabled(on)
+        self.btn_detail_dl.setVisible(on)
+
+    def _close_details(self):
+        self._details_closed = True
+        self.details_panel.setVisible(False)
+
     # ---- loading -------------------------------------------------------------
     def _busy(self, text):
-        self.heading.setText(text)
+        self.head.show()
+        self.heading.setText(f"<span style='color:{theme.T['text2']}'>{html.escape(text)}</span>")
         for b in (self.btn_search, self.btn_favs):
             b.setEnabled(False)
 
@@ -305,6 +535,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
     def _fail(self, message):
         self._ready()
         self.heading.setText("")
+        self.head.setVisible(self.current is not None)
         self.status(f"Search failed: {message}", error=True)
 
     def search(self):
@@ -373,24 +604,27 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
     def _start_mb(self, artist, items):
         self.mb_check = None
         self.mb_for = artist
-        self.mb_label.setText(f"Checking {artist} on MusicBrainz… {musicbrainz.LIMITATION}")
+        self.mb_label.setText(f"Checking {artist}'s releases on MusicBrainz…")
+        self.mb_label.setToolTip(musicbrainz.LIMITATION)
+        self.mb_label.setVisible(True)
 
         def done(check, a=artist):
             if self.mb_for != a:
                 return
             self.mb_check = check
             if check.artist is None:
-                self.mb_label.setText(f"{a} isn't on MusicBrainz, so releases can't be checked — "
-                                      "the backup rules are used instead. " + musicbrainz.LIMITATION)
+                self.mb_label.setText(f"{a} isn't on MusicBrainz, so releases can't be checked; "
+                                      "the backup rules are used instead.")
             else:
-                self.mb_label.setText(musicbrainz.LIMITATION)
+                self.mb_label.setText("")
+            self.mb_label.setVisible(bool(self.mb_label.text()))
             if self.current and self.current[3] == a:
                 self._render_current(keep_scroll=True)
 
         def fail(msg, a=artist):
             if self.mb_for == a:
-                self.mb_label.setText(f"MusicBrainz check failed ({msg}) — releases are shown unverified. "
-                                      + musicbrainz.LIMITATION)
+                self.mb_label.setText(f"The MusicBrainz check failed ({msg}), so releases are shown unverified.")
+                self.mb_label.setVisible(True)
         run_async(lambda: musicbrainz.ArtistCheck(artist).prepare(items), done, fail)
 
     def _kind_qobuz(self, item):
@@ -427,41 +661,53 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
     def _render_current(self, keep_scroll=False):
         items, kind, heading, artist = self.current
         self.btn_back.setEnabled(bool(self.history))
+        self.btn_back.setVisible(bool(self.history))
+        self.crumb.setText(html.escape(self.history[-1][2]) if self.history else "")
         self.btn_discog.setVisible(artist is not None)
+        self._kind_shown = kind
+        self.head.show()
         self._choice = studio.Choice.load()
         main = self._list_artist()                   # the artist the Studio box is about (None: not albums)
-        self.studio_box.setVisible(main is not None)
+        self.studio_seg.setVisible(main is not None)
         self.btn_compare.setVisible(main is not None)
         if main is not None:
             self.studio_box.blockSignals(True)
             self.studio_box.setCurrentIndex(self.studio_box.findData(self._choice.source_for(main)))
             self.studio_box.blockSignals(False)
-            self.studio_box.setToolTip(f"Which list decides what counts as a studio album for {main} "
+            self._sync_studio_seg()
+            self.studio_seg.setToolTip(f"Which list decides what counts as a studio album for {main} "
                                        "(remembered for this artist)")
         self._ensure_wikis()
-        self.mb_label.setVisible(artist is not None)
+        self.mb_label.setVisible(artist is not None and bool(self.mb_label.text()))
         self.official_only.setEnabled(artist is not None)
         if artist is not None and self.mb_for != artist:
             self._start_mb(artist, items)
         elif artist is None:
             self.mb_for, self.mb_check = None, None
-        heading_html = f"<b>{html.escape(heading)}</b>"
+        t = theme.T
+        heading_html = f"<span style='font-size:16px; font-weight:600'>{html.escape(heading)}</span>"
         if artist is not None:                      # an artist's page: the name, then the facts under it
-            heading_html = f"<span style='font-size:20px; font-weight:600'>{html.escape(artist)}</span>"
+            heading_html = f"<span style='font-size:24px; font-weight:600'>{html.escape(artist)}</span>"
         counted = artist if artist is not None else (main if main is not None and self._wiki_entry(main) else None)
         if counted is not None:
             done, total = self._completion(items, counted)
             wiki_on = self._wiki_entry(counted) is not None
             if total:
                 heading_html += ("<br>" if artist is not None else " &nbsp;·&nbsp; ")
-                heading_html += (f"<span style='color:{theme.OK}'>{done} of {total}</span> "
-                                 f"{'official ' if self._mb_ready() and not wiki_on else ''}"
+                heading_html += (f"<span style='color:{t['text2']}'><span style='color:{theme.OK}'>{done} of "
+                                 f"{total}</span> {'official ' if self._mb_ready() and not wiki_on else ''}"
                                  f"studio albums in your library"
-                                 + (" (Wikipedia's list)" if wiki_on else ""))
+                                 + (" (Wikipedia's list)" if wiki_on else "") + "</span>")
         self.heading.setText(heading_html)
-        for cb in self.type_boxes.values():
+        counts = self._type_counts(items, kind) if kind == "albums" else {}
+        for k, cb in self.type_boxes.items():
             cb.setEnabled(kind == "albums")
+            n = counts.get(k, 0)
+            cb.setText(f"{PLURAL.get(k, k)}  {n}" if kind == "albums" else PLURAL.get(k, k))
+            cb.setVisible(kind == "albums" and (n > 0 or not cb.isChecked()))
         self.prefer_explicit.setEnabled(kind in ("albums", "tracks"))
+        self.btn_view.setVisible(kind in ("albums", "tracks"))
+        self.hint.setText(HINTS.get(kind if kind != "albums" or not self._covers_on(kind) else "covers", ""))
         scroll = self.table.verticalScrollBar().value()
         self._fill(self._filtered(items, kind), kind, len(items))
         if keep_scroll:
@@ -505,7 +751,15 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
                 owned += 1
         return owned, total
 
-    def _filtered(self, items, kind):
+    def _type_counts(self, items, kind):
+        """How many releases of each type the other filters leave: the numbers on the type buttons."""
+        counts = {}
+        for i in self._filtered(items, kind, types=False):
+            k = classify.filter_kind(self._kind(i))
+            counts[k] = counts.get(k, 0) + 1
+        return counts
+
+    def _filtered(self, items, kind, types=True):
         artist = self.current[3] if self.current else None
         if not self.show_hidden.isChecked():
             items = [i for i in items if not self._hidden(i)]
@@ -513,7 +767,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
             items = classify.dedupe(items)
         if kind in ("albums", "tracks") and self.prefer_explicit.isChecked():
             items = classify.prefer_explicit(items)
-        if kind == "albums":
+        if kind == "albums" and types:
             allowed = {k for k, cb in self.type_boxes.items() if cb.isChecked()}
             items = [i for i in items if classify.filter_kind(self._kind(i)) in allowed]
         if kind == "albums" and artist is not None and self.official_only.isChecked() \
@@ -590,13 +844,29 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         prefs.set_value(SEARCH_ORDER, self.order_box.currentData())
         if self.current:
             self._fill_tiles(self.current[1])
+            kind = self.current[1]
+            self.hint.setText(HINTS.get(kind if kind != "albums" or not self._covers_on(kind) else "covers", ""))
 
     def _fill_tiles(self, kind):
         self.view_box.setEnabled(kind == "albums")
         self.order_box.setEnabled(self._covers_on(kind))
+        self._sync_view_controls()
+        if not self.rows:
+            self.tiles.canvas.set_entries([], [])
+            total = len(self.current[0]) if self.current else 0
+            if total:
+                self._show_empty("Everything here is filtered out",
+                                 f"All {total} results are hidden by the filters above. Switch a type back on, "
+                                 "or look in the View menu.")
+            else:
+                self._show_empty("Nothing found", "Qobuz has nothing under that name. Check the spelling, or try "
+                                 "another tab: Artists, Albums, Tracks or Playlists.")
+            self._selection_changed()
+            return
         if not self._covers_on(kind):
             self.views.setCurrentWidget(self.table)
             self.tiles.canvas.set_entries([], [])
+            self._selection_changed()
             return
         artist = self.current[3] if self.current else None
         newest = self.order_box.currentData() == "newest"
@@ -642,6 +912,10 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         n = len(picked)
         albums = bool(self.current) and self.current[1] == "albums"
         self.btn_queue.setText(f"Download {n} album{'s' if n != 1 else ''}" if albums and n else "Download selected")
+        self.btn_queue.setEnabled(bool(n))
+        if not n:
+            self._details_closed = False
+        self.details_panel.setVisible(bool(n) and not self._details_closed)
 
     def _tile_picked(self, rows_index, toggle):
         r = self._table_row(rows_index)

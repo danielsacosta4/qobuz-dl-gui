@@ -32,7 +32,7 @@ def test_album_search_switches_between_qobuz_and_wikipedia(make_window, env):
     win, _q = setup(make_window, env, asked)
     s = win.search
     s.show(BAND, "albums", "Albums for “band”")
-    assert s.studio_box.isVisible() and s.btn_compare.isVisible() and s._list_artist() == "Band"
+    assert s.studio_seg.isVisible() and s.btn_compare.isVisible() and s._list_artist() == "Band"
     assert kinds(win)["Third (Deluxe Edition)"] != "Studio album" and kinds(win)["Qobuz Only Studio"] == "Studio album"
 
     s.studio_box.setCurrentIndex(1)

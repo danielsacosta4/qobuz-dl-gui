@@ -197,6 +197,24 @@ QToolTip {{ background: {bg3}; color: {text}; border: 1px solid {line2}; padding
 #queue QHeaderView::section:first {{ padding-left: 16px; }}
 #miniqueue {{ border: 0; background: {bg1}; }}
 QLabel[muted="true"] {{ color: {text3}; }}
+#subbar {{ background: {bg0}; border-bottom: 1px solid {line}; }}
+#foot {{ background: {bg0}; border-top: 1px solid {line}; }}
+#results {{ border: 0; border-top: 1px solid {line}; }}
+#empty {{ background: {bg0}; border-top: 1px solid {line}; padding: 40px; }}
+#details {{ background: transparent; border: 0; padding: 4px 10px; }}
+#segmented {{ background: {bg2}; border: 1px solid {line2}; border-radius: 7px; }}
+QPushButton[seg="true"] {{ background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0 10px;
+               min-height: 22px; color: {text2}; }}
+QPushButton[seg="true"]:hover {{ color: {text}; }}
+QPushButton[seg="true"]:checked {{ background: {bg3}; border-color: {line3}; color: {text}; font-weight: 600; }}
+QPushButton[chip="true"] {{ background: transparent; border: 1px solid {line2}; border-radius: 6px; padding: 0 10px;
+               color: {text2}; }}
+QPushButton[chip="true"]:hover {{ color: {text}; background: {bg2}; }}
+QPushButton[chip="true"]:checked {{ background: {bg3}; border-color: {line3}; color: {text}; }}
+QPushButton[chip="true"]:focus {{ border-color: {focus}; }}
+QPushButton::menu-indicator {{ {down} subcontrol-position: right center; subcontrol-origin: padding; width: 10px;
+               height: 10px; right: 8px; }}
+QPushButton[menu="true"] {{ padding-right: 26px; }}
 QLabel[heading="true"] {{ font-weight: 600; }}
 QStatusBar {{ background: {bg1}; border-top: 1px solid {line}; color: {text2}; }}
 QStatusBar::item {{ border: 0; }}
