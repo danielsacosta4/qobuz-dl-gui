@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.13.0 — beta (2026-12-08)
+
+The second part of the new look: the Downloads page.
+
+- **The queue is a list in groups**: Failed, Downloading, Waiting, Stopped and Finished, each with its count.
+  A download shows the album with the artist under it, the quality it asked for, and on the right how far it is
+  ("36% · 04. Inertia Creeps"), that it failed, or how long it took.
+- **What you can do with a download sits above the list** and only shows when it applies to the row you picked:
+  Retry, Move up, Move down, Remove, plus Clear finished, Stop and Stop all. Right-click has the same.
+  **Remove** now also works on finished and failed downloads, and **Pause after this download** is a tick box.
+  Beside it the app says where the queue stands: "2 of 5, about 6 min left" or "Paused, 3 waiting".
+- **Add links is a panel on the right** of the list: the box for links, Download, Paste, From a file…, then
+  Quality and Save to. The other options are behind **More…**; while they are folded away a line says which of
+  them are on ("Also on: no lyrics, 1 track at once (Safe mode)"), so nothing is switched on out of sight.
+- **Questions from the downloader are answered under the log**, with **No** and **Yes** buttons and a field for
+  any other answer, instead of in a window that blocked the app. The app still takes you to Downloads when a
+  question comes, and tells you through the tray when the window isn't in front.
+- **The log can be hidden** (Hide log, remembered). It opens by itself when the downloader asks something.
+- **Beside Search, a short version of the queue** appears while anything is listed: what is downloading with
+  its progress, what waits, what has ended, with Pause and Open. It only shows when the window is wide enough
+  to leave the results whole.
+- Starting Playlist sync or one of the Tools takes you to the Downloads list, where it runs.
+- When Qobuz requests are paused or the account is blocked, a notice across the top of every page says so and
+  holds the "I've been unblocked" button (it was a small label in the status bar).
+- The positions of the dividers (list and log, list and Add links) are remembered.
+- None of this adds Qobuz requests. 124 automatic tests.
+
 ## 0.12.0 — beta (2026-12-08)
 
 The first part of the new look. Nothing about what the app does has changed; what you see and where things

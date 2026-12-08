@@ -47,7 +47,7 @@ def test_the_four_places_lead_to_their_pages(make_window):
     assert win.tabs.tabBar().isHidden() and win.health.tabs.tabBar().isHidden()
     assert win.current_page() == "search" and win.topbar.buttons["find"].isChecked()
     assert win.strip.isHidden()                                             # Find has one page in Safe mode
-    assert win.activity.isHidden()                                          # the queue and log live in Downloads
+    assert not win.activity.isVisible()                                     # the queue and log live in Downloads
 
     win.topbar.buttons["library"].click()
     settle(0.1)
@@ -62,7 +62,7 @@ def test_the_four_places_lead_to_their_pages(make_window):
 
     win.topbar.buttons["downloads"].click()
     settle(0.1)
-    assert win.tabs.currentWidget() is win.download and not win.activity.isHidden()
+    assert win.current_page() == "download" and win.activity.isVisible() and win.download.isVisible()
     win.topbar.buttons["library"].click()                                   # a place remembers its last page
     settle(0.1)
     assert win.current_page() == "problems"

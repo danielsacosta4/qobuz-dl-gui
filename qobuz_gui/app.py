@@ -8,12 +8,12 @@ import time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
-    QApplication, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter, QSystemTrayIcon, QTabWidget,
-    QVBoxLayout, QWidget,
+    QApplication, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter, QSystemTrayIcon,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import automation, cache, config, doctor, prefs, qobuz_guard, shortcuts, theme
-from .activity import ActivityPanel
+from .activity import ActivityPanel, MiniQueue
 from .client import Session, run_async
 from .discover_tab import DiscoverTab
 from .download_tab import DownloadTab
@@ -56,8 +56,20 @@ class MainWindow(QMainWindow):
                                    "make it last longer.")
         self.btn_resume.setVisible(False)
         self.statusBar().addPermanentWidget(self.qobuz_label)
-        self.statusBar().addPermanentWidget(self.btn_resume)
         self.btn_resume.clicked.connect(self._resume_qobuz)
+        # Qobuz refusing the account concerns every page, so the notice sits above all of them
+        self.banner = QWidget()
+        self.banner.setObjectName("banner")
+        self.banner.setAttribute(Qt.WA_StyledBackground, True)
+        self.banner_text = QLabel()
+        self.banner_text.setWordWrap(True)
+        self.banner_text.setTextFormat(Qt.RichText)
+        banner_row = QHBoxLayout(self.banner)
+        banner_row.setContentsMargins(16, 10, 16, 10)
+        banner_row.setSpacing(16)
+        banner_row.addWidget(self.banner_text, 1)
+        banner_row.addWidget(self.btn_resume, 0, Qt.AlignVCenter)
+        self.banner.setVisible(False)
         self._auto_running = False
         self._auto_parts = 0
         self._auto_result = {}
@@ -77,7 +89,17 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.search, "Search")
-        self.tabs.addTab(self.download, "Download")
+        # Downloads: the queue and its log, with the "Add links" panel on the right
+        self.activity = ActivityPanel(self.runner)
+        self.downloads_page = QSplitter(Qt.Horizontal)
+        self.downloads_page.setHandleWidth(1)
+        self.downloads_page.setChildrenCollapsible(False)
+        self.downloads_page.addWidget(self.activity)
+        self.downloads_page.addWidget(self.download)
+        self.downloads_page.setStretchFactor(0, 1)
+        self.downloads_page.setStretchFactor(1, 0)
+        self.downloads_page.setSizes([900, 340])
+        self.tabs.addTab(self.downloads_page, "Download")
         self.tabs.addTab(self.library, "Library")
         self.tabs.addTab(self.health, "Library health")
         self.tabs.addTab(self.sync, "Playlist sync")
@@ -89,7 +111,7 @@ class MainWindow(QMainWindow):
         self.tabs.tabBar().hide()
         self.health.tabs.tabBar().hide()
         self.pages = {"search": (self.search, None), "discover": (self.discover, None),
-                      "download": (self.download, None), "sync": (self.sync, None),
+                      "download": (self.downloads_page, None), "sync": (self.sync, None),
                       "library": (self.library, None), "missing": (self.health, 1), "problems": (self.health, 0),
                       "settings": (self.settings, None), "tools": (self.tools, None)}
         self._last_page = {}
@@ -99,20 +121,25 @@ class MainWindow(QMainWindow):
         self.topbar.adopt_search(self.search.query)
         self.search.link_handler = lambda links: self.queue_links(links, "from the search box")
 
-        self.activity = ActivityPanel(self.runner)
-        self.activity.layout().setContentsMargins(9, 0, 9, 9)
-        self.split = QSplitter(Qt.Vertical)
-        self.split.addWidget(self.tabs)
-        self.split.addWidget(self.activity)
-        self.split.setStretchFactor(0, 3)
-        self.split.setStretchFactor(1, 2)
+        # beside Find, the queue in brief while there is something in it
+        self.mini = MiniQueue(self.runner)
+        self.mini.btn_open.clicked.connect(lambda: self.go_page("download"))
+        self.body = QSplitter(Qt.Horizontal)
+        self.body.setHandleWidth(1)
+        self.body.setChildrenCollapsible(False)
+        self.body.addWidget(self.tabs)
+        self.body.addWidget(self.mini)
+        self.body.setStretchFactor(0, 1)
+        self.body.setStretchFactor(1, 0)
+        self.body.setSizes([1000, 270])
         frame = QWidget()
         box = QVBoxLayout(frame)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
         box.addWidget(self.topbar)
         box.addWidget(self.strip)
-        box.addWidget(self.split, 1)
+        box.addWidget(self.banner)
+        box.addWidget(self.body, 1)
         self.setCentralWidget(frame)
         for button in (self.search.btn_queue, self.download.btn_go, self.library.btn_send, self.health.btn_fix,
                        self.health.btn_get_missing, self.settings.btn_save):
@@ -156,7 +183,7 @@ class MainWindow(QMainWindow):
         self.health.tabs.currentChanged.connect(lambda _i: self._sync_shell())
         self.topbar.placeChosen.connect(self.go_place)
         self.strip.pageChosen.connect(self.go_page)
-        self.runner.jobAdded.connect(lambda _j: self._downloads_changed())
+        self.runner.jobAdded.connect(self._job_added)
         self.runner.queueChanged.connect(self._downloads_changed)
         self.runner.progress.connect(self._download_progress)
         self.runner.progressIdle.connect(self._downloads_changed)
@@ -170,9 +197,10 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(geometry)
         else:
             self.resize(1280, 900)
-        split_state = store.value("split")
-        if split_state is not None:
-            self.split.restoreState(split_state)
+        for key, split in self._splits().items():
+            state = store.value(key)
+            if state is not None:
+                split.restoreState(state)
 
         if not shutil.which("ffmpeg"):
             self.show_status("ffmpeg was not found — install it (sudo pacman -S ffmpeg) for segmented "
@@ -184,6 +212,10 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._auto_tick)
         self.tools.check_updates(on_newer=self._update_available)
         self.tools.check_gui_updates(on_newer=self._gui_update_available)
+
+    def _splits(self):
+        """The dividers whose positions are remembered between launches."""
+        return {"split_downloads": self.downloads_page, "split_log": self.activity.split, "split_find": self.body}
 
     def _update_available(self, info):
         self.show_status(f"qobuz-dl {info['latest']} is available on GitHub — update it from Settings → Tools.")
@@ -276,6 +308,10 @@ class MainWindow(QMainWindow):
         if message:
             self.qobuz_label.setText(f"<span style='color:{theme.ERROR}'><b>Qobuz paused</b></span>")
             self.qobuz_label.setToolTip(message)
+            waiting = len(self.runner.pending())
+            held = (f" Nothing is lost: the {waiting} waiting download{'s' if waiting != 1 else ''} "
+                    f"stay{'s' if waiting == 1 else ''} in this order.") if waiting else ""
+            self.banner_text.setText(f"<b>Qobuz requests are paused.</b> {message}{held}")
         elif prefs.safe_mode():
             self.qobuz_label.setText("")              # the usual state: nothing to say
             self.qobuz_label.setToolTip("")
@@ -284,6 +320,7 @@ class MainWindow(QMainWindow):
             self.qobuz_label.setToolTip("Safe mode is off: Discover, background Qobuz requests and faster downloads "
                                         "are allowed. Switch it back on in Settings → Qobuz contact.")
         self.btn_resume.setVisible(bool(message) and qobuz_guard.guard.permanent())
+        self.banner.setVisible(bool(message))
 
     def _qobuz_blocked(self, text):
         self._refresh_qobuz_banner()
@@ -313,6 +350,7 @@ class MainWindow(QMainWindow):
     def _settings_saved(self):
         theme.init(QApplication.instance())
         self.topbar.restyle()
+        self.activity.restyle()
         self._apply_safe_mode()
         for tab in (self.download, self.sync, self.tools, self.library):
             tab.reload_settings()
@@ -349,13 +387,29 @@ class MainWindow(QMainWindow):
         self.topbar.set_place(pid)
         pages = [(label, k) for label, k in next(p for p in PLACES if p[0] == pid)[2] if self._available(k)]
         self.strip.set_pages(pages, key)
-        self.activity.setVisible(pid == "downloads")        # the queue and the log live in Downloads
+        self._sync_mini()
+
+    def _job_added(self, _job):
+        self._downloads_changed()
+        if self.current_page() in ("sync", "tools"):
+            self.go_page("download")                        # started from a form: show it running
 
     def _downloads_changed(self):
         waiting = len(self.runner.pending())
         self.topbar.set_downloads(waiting + (1 if self.runner.busy() else 0))
+        self._sync_mini()
         if not self.runner.busy():
             self.dl_label.setText(f"{waiting} waiting, paused" if waiting and self.runner.paused else "")
+
+    def _sync_mini(self):
+        """The short queue beside Find: only while something is listed, and only if the window has room for it."""
+        room = self.width() - self.tabs.minimumSizeHint().width() >= self.mini.minimumWidth() + 8
+        self.mini.setVisible(place_of(self.current_page()) == "find" and bool(self.runner.jobs) and room)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "mini"):
+            self._sync_mini()
 
     def _download_progress(self, percent, _label):
         job = self.runner.current
@@ -363,12 +417,14 @@ class MainWindow(QMainWindow):
             return
         waiting = len(self.runner.pending())
         title = job.title if len(job.title) <= 48 else job.title[:47] + "…"
-        self.dl_label.setText(f"Downloading {title} {percent}%" + (f", {waiting} waiting" if waiting else ""))
+        verb = "Downloading" if job.args[:1] == ["dl"] else "Running"
+        self.dl_label.setText(f"{verb} {title} {percent}%" + (f", {waiting} waiting" if waiting else ""))
 
-    def _qobuz_dl_asks(self, _job, _text):
-        if place_of(self.current_page()) != "downloads":
+    def _qobuz_dl_asks(self, job, text):
+        if self.current_page() != "download":
             self.go_page("download")
-        self.show_status("qobuz-dl is asking a question. Answer it under the log.")
+        self.show_status("The downloader is asking a question. Answer it under the log.")
+        self.notify("The downloader is asking a question", (job.title + ": " if job else "") + text.strip())
 
     def _tab_changed(self, index):
         self._sync_shell()
@@ -591,7 +647,8 @@ class MainWindow(QMainWindow):
             self.health.worker.wait(15000)
         store = prefs.store()
         store.setValue("geometry", self.saveGeometry())
-        store.setValue("split", self.split.saveState())
+        for key, split in self._splits().items():
+            store.setValue(key, split.saveState())
         if self.tray:
             self.tray.hide()
 

@@ -188,6 +188,16 @@ QToolTip {{ background: {bg3}; color: {text}; border: 1px solid {line2}; padding
 
 #topbar {{ background: {bg1}; border-bottom: 1px solid {line}; }}
 #strip {{ background: {bg1}; border-bottom: 1px solid {line}; }}
+#side {{ background: {bg1}; border-left: 1px solid {line}; }}
+#panelbar {{ background: {bg0}; border-bottom: 1px solid {line}; }}
+#loghead {{ background: {bg0}; border-top: 1px solid {line}; }}
+#askbar {{ background: {bg1}; border-top: 1px solid {line}; }}
+#banner {{ background: {badbg}; border-bottom: 1px solid {badline}; }}
+#queue {{ border: 0; }}
+#queue QHeaderView::section:first {{ padding-left: 16px; }}
+#miniqueue {{ border: 0; background: {bg1}; }}
+QLabel[muted="true"] {{ color: {text3}; }}
+QLabel[heading="true"] {{ font-weight: 600; }}
 QStatusBar {{ background: {bg1}; border-top: 1px solid {line}; color: {text2}; }}
 QStatusBar::item {{ border: 0; }}
 QStatusBar QLabel {{ color: {text2}; padding: 0 6px; }}
@@ -207,6 +217,12 @@ QPushButton[nav="true"] {{ background: transparent; border: 1px solid transparen
 QPushButton[nav="true"]:hover {{ color: {text}; background: {bg3}; }}
 QPushButton[nav="true"]:checked {{ background: {bg3}; color: {text}; font-weight: 600; }}
 QPushButton[nav="true"]:focus {{ border-color: {focus}; }}
+QPushButton[quiet="true"] {{ background: transparent; border: 1px solid transparent; color: {text2}; padding: 0 8px; }}
+QPushButton[quiet="true"]:hover {{ color: {text}; background: {bg3}; }}
+QPushButton[quiet="true"]:pressed, QPushButton[quiet="true"]:checked {{ color: {text}; background: {bg3};
+               border-color: transparent; }}
+QPushButton[quiet="true"]:focus {{ border-color: {focus}; }}
+QPushButton[quiet="true"]:disabled {{ color: {text3}; background: transparent; border-color: transparent; }}
 QPushButton[strip="true"] {{ background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
                color: {text2}; padding: 0 2px; margin-right: 14px; min-height: 37px; }}
 QPushButton[strip="true"]:hover {{ color: {text}; background: transparent; }}
@@ -259,7 +275,7 @@ QTableCornerButton::section {{ background: {bg1}; border: 0; border-bottom: 1px 
 
 QTextEdit, QTextBrowser {{ background: {bg1}; border: 1px solid {line}; selection-background-color: {sel};
                selection-color: {text}; }}
-#log {{ background: {console}; }}
+#log {{ background: {console}; border: 0; border-top: 1px solid {line}; }}
 
 QProgressBar {{ background: {bg2}; border: 1px solid {line2}; border-radius: 6px; min-height: 22px; text-align: center;
                color: {text}; }}
@@ -297,6 +313,13 @@ QTabBar::tab:selected {{ color: {text}; border-bottom-color: {text}; }}
 def primary(button, on=True):
     """Marks the one main action of a screen (the amber button)."""
     button.setProperty("primary", bool(on))
+    button.style().unpolish(button)
+    button.style().polish(button)
+
+
+def quiet(button, on=True):
+    """A button without a frame, for the small actions beside a heading or above a list."""
+    button.setProperty("quiet", bool(on))
     button.style().unpolish(button)
     button.style().polish(button)
 

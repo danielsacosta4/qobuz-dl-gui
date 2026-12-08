@@ -13,7 +13,7 @@ SHORTCUTS = [
     ("Ctrl+V", "Queue the Qobuz links on the clipboard (when you're not typing in a box)"),
     ("Ctrl+Return", "Send to library (Library → Ready to send)"),
     ("F5", "Search again · rescan downloads · scan the library, depending on the page"),
-    ("Esc", "Stop the running download (with the queue or log focused)"),
+    ("Esc", "Stop the running download (with the Downloads list or the log focused)"),
     ("Ctrl+Q", "Quit"),
     ("Drag and drop", "Drop Qobuz links or a .txt list anywhere on the window to queue them"),
 ]

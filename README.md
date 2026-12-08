@@ -27,9 +27,11 @@ Settings. It follows your desktop's light or dark theme (or pick one in Settings
   Columns for release type, **Official** (checked on MusicBrainz), edition, explicit, quality and whether you already
   have it (✔ library, ↓ download history). Filters: release types, *Prefer explicit*, *Official only*, hidden
   releases/labels. Artist pages show how many official studio albums you own and offer *Download discography*.
-- **Downloads** — links or a `.txt` list (resumable), quality, folder and per-download options. Warns before
-  re-downloading an album you already have. The queue can be paused and reordered, and a failed
-  download retried.
+- **Downloads** — the queue as a list in groups (Failed, Downloading, Waiting, Finished) with the log under it,
+  and an *Add links* panel on the right: links or a `.txt` list (resumable), quality, folder and per-download
+  options. Warns before re-downloading an album you already have. The queue can be paused and reordered, a failed
+  download retried, and questions from the downloader are answered with Yes and No under the log. While
+  something is queued, a short version of the list sits beside Search.
 - **Library → Ready to send** — sends finished downloads to the library as `Letter/Artist/Album`, reusing existing artist folders and
   verifying every copy. Same album already there in another quality? Replace it, keep both or skip; replaced copies go
   to a hidden bin until you empty it. Navidrome rescans afterwards.
