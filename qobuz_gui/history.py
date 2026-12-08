@@ -1,13 +1,14 @@
 """Shared UI for the safety layer: the library guard prompt, the preview dialog and the
-History window with Undo."""
+History page with Undo."""
 
 import datetime
 import os
+import re
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
-    QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton, QScrollArea,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import safeio
@@ -55,36 +56,73 @@ def ensure_library(parent, root):
 
 def preview(parent, title, plans, footer=""):
     """Shows every step of the plans before anything happens. True to go ahead."""
+    from . import theme
     dlg = QDialog(parent)
     dlg.setWindowTitle(title)
-    dlg.resize(860, 520)
+    dlg.resize(760, 560)
     total = sum(p.total_bytes() for p in plans)
-    head = QLabel(f"<b>{len(plans)} change{'s' if len(plans) != 1 else ''}</b> · {safeio._human(total)} to copy (each file is read back from the share and checked). "
-                  "Nothing happens until you press <b>Go ahead</b>. Everything is recorded in History and can be undone.")
+    roots = {p.library_root for p in plans if p.library_root}
+    root = roots.pop() if len(roots) == 1 else ""
+    n = len(plans)
+    where = f" to {root}" if root else ""
+    copy = f", {safeio._human(total)} to copy{where}" if total else (f" in {root}" if root else "")
+    head = QLabel(f"{n} change{'s' if n != 1 else ''}{copy}. Nothing happens until you press Go ahead.")
     head.setWordWrap(True)
-    text = QPlainTextEdit()
-    text.setReadOnly(True)
-    text.setLineWrapMode(QPlainTextEdit.NoWrap)
-    body = []
-    for p in plans:
-        body.append(f"■ {p.title}")
-        body.extend(f"    {line}" for line in p.describe())
-        body.append("")
-    text.setPlainText("\n".join(body))
-    buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
-    go = buttons.addButton("Go ahead", QDialogButtonBox.AcceptRole)
+
+    listing = QWidget()
+    listing.setObjectName("planlist")
+    listing.setAttribute(Qt.WA_StyledBackground, True)
+    lv = QVBoxLayout(listing)
+    lv.setContentsMargins(0, 0, 0, 0)
+    lv.setSpacing(0)
+    for i, p in enumerate(plans):
+        what, album, artist = describe_batch(p.title)
+        entry = QFrame()
+        entry.setObjectName("planentry")
+        entry.setProperty("last", i == n - 1)
+        ev = QVBoxLayout(entry)
+        ev.setContentsMargins(12, 8, 12, 8)
+        ev.setSpacing(2)
+        name = QLabel(f"{artist}, {album}" if artist and album else p.title)
+        name.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        ev.addWidget(name)
+        for line in p.describe():
+            if root:
+                line = line.replace(root.rstrip(os.sep) + os.sep, "").replace("each checked with SHA-256",
+                                                                            "each checked after copying")
+            small = QLabel(line)
+            small.setProperty("muted", True)
+            small.setWordWrap(True)
+            small.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            ev.addWidget(small)
+        lv.addWidget(entry)
+    lv.addStretch(1)
+    scroll = QScrollArea()
+    scroll.setObjectName("planscroll")
+    scroll.setWidgetResizable(True)
+    scroll.setWidget(listing)
+
+    cancel = QPushButton("Cancel")
+    go = QPushButton("Go ahead")
     go.setDefault(True)
-    buttons.accepted.connect(dlg.accept)
-    buttons.rejected.connect(dlg.reject)
+    theme.primary(go)
+    cancel.clicked.connect(dlg.reject)
+    go.clicked.connect(dlg.accept)
+    buttons = QHBoxLayout()
+    buttons.addStretch(1)
+    buttons.addWidget(cancel)
+    buttons.addWidget(go)
     v = QVBoxLayout(dlg)
+    v.setContentsMargins(16, 14, 16, 14)
+    v.setSpacing(10)
     v.addWidget(head)
-    v.addWidget(text, 1)
-    if footer:
-        f = QLabel(footer)
-        f.setWordWrap(True)
-        f.setEnabled(False)
-        v.addWidget(f)
-    v.addWidget(buttons)
+    v.addWidget(scroll, 1)
+    f = QLabel(footer or "Everything is recorded in History and can be undone.")
+    f.setWordWrap(True)
+    f.setProperty("muted", True)
+    v.addWidget(f)
+    v.addLayout(buttons)
+    dlg._go = go
     return bool(dlg.exec())
 
 
@@ -93,91 +131,173 @@ KIND_TEXT = {"copy": "Copied", "move": "Moved to bin", "trash": "Moved to Trash"
              "rename": "Moved"}
 
 
-class HistoryDialog(QDialog):
-    def __init__(self, parent=None, on_change=None):
+STATUS_TEXT = {"done": ("", None), "undone": ("Undone", "text2"), "partly undone": ("Partly undone", "text2"),
+               "failed": ("Failed", "bad"), "running": ("Not finished", "warn")}
+_TITLES = [
+    (re.compile(r"^Send (?P<artist>.+?) — (?P<album>.+)$"), "Sent to the library"),
+    (re.compile(r"^Keep one copy — (?P<artist>.+?) — (?P<album>.+)$"), "Moved the extra copies to the bin"),
+    (re.compile(r"^Move unofficial release to bin — (?P<artist>.+?) — (?P<album>.+)$"), "Moved to the bin"),
+    (re.compile(r"^Add cover — (?P<artist>.+?) — (?P<album>.+)$"), "Added a cover"),
+    (re.compile(r"^One album artist \((?P<artist>.+)\) — (?P<album>.+)$"), "Wrote one album artist tag"),
+    (re.compile(r"^Empty replaced bin \((?P<album>\d+ albums?)\)$"), "Emptied the bin"),
+    (re.compile(r"^Playlist sync — (?P<album>.+)$"), "Playlist sync"),
+]
+_MOVE = re.compile(r"^Move (?P<artist>.+) to (?P<letter>[^ ]+)$")
+
+
+def describe_batch(title):
+    """A recorded change's title as (what happened, album, artist) for the History list."""
+    for pattern, what in _TITLES:
+        m = pattern.match(title)
+        if m:
+            return what, m.groupdict().get("album", ""), m.groupdict().get("artist", "")
+    m = _MOVE.match(title)
+    if m:
+        return f"Moved to letter folder {m['letter']}", "The whole artist folder", m["artist"]
+    return title, "", ""
+
+
+def day_label(when, today=None):
+    today = today or datetime.date.today()
+    day = when.date()
+    if day == today:
+        return "Today"
+    if day == today - datetime.timedelta(days=1):
+        return "Yesterday"
+    return f"{day.day} {day.strftime('%B')}" + ("" if day.year == today.year else f" {day.year}")
+
+
+def steps_text(batch):
+    lines = []
+    for o in journal().ops(batch["id"]):
+        what = KIND_TEXT.get(o["kind"], o["kind"])
+        path = o["dst"] if o["kind"] in ("copy", "add_file", "mkdir") else o["src"]
+        extra = f" → {o['dst']}" if o["kind"] in ("move", "trash", "rename") else ""
+        state = "" if o["status"] == "done" else f" ({o['status']})"
+        lines.append(f"{what}: {path}{extra}{state}")
+    if batch["note"]:
+        lines += ["", f"Note: {batch['note']}"]
+    return "\n".join(lines) or "No steps were recorded."
+
+
+class HistoryPage(QWidget):
+    """Library → History: every change the app made, newest first and grouped by day, with Undo."""
+    changed = Signal()                   # something was undone: the other pages read the folders again
+
+    COLS = ["Time", "What happened", "Album", "Artist", "Status", ""]
+
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("History")
-        self.resize(1000, 600)
-        self.on_change = on_change
-
-        intro = QLabel("Every change the app made to your library and downloads. Undo reverses a change step by "
-                       "step; a file that was edited since is left alone and reported.")
-        intro.setWordWrap(True)
-        self.batches = QTableWidget(0, 4)
-        self.batches.setHorizontalHeaderLabels(["When", "What", "Steps", "Status"])
-        self.batches.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.batches.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.batches.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.batches.verticalHeader().setVisible(False)
-        bh = self.batches.horizontalHeader()
-        bh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        bh.setSectionResizeMode(1, QHeaderView.Stretch)
-        bh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        bh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.ops = QPlainTextEdit()
-        self.ops.setReadOnly(True)
-        self.ops.setLineWrapMode(QPlainTextEdit.NoWrap)
-        split = QSplitter(Qt.Vertical)
-        split.addWidget(self.batches)
-        split.addWidget(self.ops)
-        split.setSizes([320, 240])
-
-        self.btn_undo = QPushButton("Undo selected")
-        self.btn_undo.setEnabled(False)
-        close = QPushButton("Close")
-        close.clicked.connect(self.accept)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(self.btn_undo)
-        row.addWidget(close)
-        v = QVBoxLayout(self)
-        v.addWidget(intro)
-        v.addWidget(split, 1)
-        v.addLayout(row)
-
-        self.batches.itemSelectionChanged.connect(self._show_ops)
-        self.btn_undo.clicked.connect(self._undo)
+        from . import rows
+        self.table = rows.table(self.COLS, stretch=(2,), height=rows.ROW_ONE, name="history")
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(1, QHeaderView.Interactive)
+        hh.setSectionResizeMode(3, QHeaderView.Interactive)
+        hh.setSectionResizeMode(4, QHeaderView.Interactive)
+        self.table.setColumnWidth(1, 240)
+        self.table.setColumnWidth(3, 260)
+        self.table.setColumnWidth(4, 150)
+        rows.fixed(self.table, 5, 150)
+        self.empty = QLabel("Nothing has been changed yet. Albums you send and problems you fix are listed here, "
+                            "and each can be undone.")
+        self.empty.setObjectName("empty")
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setWordWrap(True)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self.table, 1)
+        lay.addWidget(self.empty, 1)
+        self.rows = []                    # per table row: the batch, or None for a day heading
+        self._row_buttons = rows.SelectedRowWidget(self.table, 5, self._buttons_for)
+        self.table.doubleClicked.connect(lambda i: self.show_steps(i.row()))
         self.reload()
 
     def reload(self):
-        self.rows = journal().batches()
-        self.batches.setRowCount(len(self.rows))
-        for r, b in enumerate(self.rows):
-            when = datetime.datetime.fromtimestamp(b["started"]).strftime("%Y-%m-%d %H:%M")
-            for c, text in enumerate([when, b["title"], str(b["ops"]), b["status"]]):
-                cell = QTableWidgetItem(text)
-                cell.setToolTip(b["note"] or text)
-                self.batches.setItem(r, c, cell)
+        from . import rows
+        self._row_buttons.clear()
+        batches = sorted(journal().batches(500), key=lambda b: (b["started"], b["id"]), reverse=True)
+        self.rows = []
+        self.table.clearSpans()
+        self.table.setRowCount(0)
+        day = None
+        for b in batches:
+            when = datetime.datetime.fromtimestamp(b["started"])
+            label = day_label(when)
+            if label != day:
+                day = label
+                self._add_heading(label)
+            self._add_batch(b, when, rows)
+        self.table.setVisible(bool(batches))
+        self.empty.setVisible(not batches)
 
-    def _selected(self):
-        rows = {i.row() for i in self.batches.selectedIndexes()}
-        return self.rows[rows.pop()] if rows else None
+    def _add_heading(self, label):
+        from . import rows
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        item = QTableWidgetItem(label)
+        item.setData(rows.HEADING, True)
+        item.setFlags(Qt.ItemIsEnabled)
+        self.table.setItem(r, 0, item)
+        self.table.setSpan(r, 0, 1, len(self.COLS))
+        self.table.setRowHeight(r, 28)
+        self.rows.append(None)
 
-    def _show_ops(self):
-        b = self._selected()
-        if not b:
-            self.ops.clear()
-            self.btn_undo.setEnabled(False)
-            return
-        lines = []
-        for o in journal().ops(b["id"]):
-            what = KIND_TEXT.get(o["kind"], o["kind"])
-            path = o["dst"] if o["kind"] in ("copy", "add_file", "mkdir") else o["src"]
-            extra = f" → {o['dst']}" if o["kind"] in ("move", "trash", "rename") else ""
-            lines.append(f"[{o['status']}] {what}: {path}{extra}")
-        if b["note"]:
-            lines.append("")
-            lines.append(f"Note: {b['note']}")
-        self.ops.setPlainText("\n".join(lines))
-        self.btn_undo.setEnabled(b["status"] in ("done", "failed", "partly undone"))
+    def _add_batch(self, b, when, rows):
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        what, album, artist = describe_batch(b["title"])
+        status, tone = STATUS_TEXT.get(b["status"], (b["status"].capitalize(), None))
+        cells = [when.strftime("%H:%M"), what, album, artist, status, ""]
+        for c, text in enumerate(cells):
+            item = QTableWidgetItem(text)
+            item.setToolTip(b["title"] if c in (1, 2) else (b["note"] or text))
+            if c == 0:
+                item.setData(rows.TONE, "text2")
+            if c == 4 and tone:
+                item.setData(rows.TONE, tone)
+                if tone == "bad":
+                    item.setData(rows.DOT, "bad")
+            self.table.setItem(r, c, item)
+        self.rows.append(b)
 
-    def _undo(self):
-        b = self._selected()
-        if not b:
+    def batch_at(self, row):
+        return self.rows[row] if 0 <= row < len(self.rows) else None
+
+    @staticmethod
+    def can_undo(batch):
+        return bool(batch) and batch["status"] in ("done", "failed", "partly undone")
+
+    def _buttons_for(self, row):
+        from . import rows
+        b = self.batch_at(row)
+        if b is None:
+            return None
+        details = rows.quiet_button("Steps…", "Every step of this change")
+        details.clicked.connect(lambda: self.show_steps(row))
+        widgets = [details]
+        if self.can_undo(b) and b["title"] and not b["title"].startswith("Empty replaced bin"):
+            undo = rows.quiet_button("Undo")
+            undo.clicked.connect(lambda: self.undo(b))
+            widgets.append(undo)
+        return rows.button_row(*widgets)
+
+    def show_steps(self, row):
+        b = self.batch_at(row)
+        if b is None:
             return
-        if QMessageBox.question(self, "Undo", f"Undo “{b['title']}”?") != QMessageBox.Yes:
+        box = QMessageBox(self)
+        box.setWindowTitle("Steps")
+        box.setText(b["title"])
+        box.setInformativeText(datetime.datetime.fromtimestamp(b["started"]).strftime("%d %B %Y, %H:%M"))
+        box.setDetailedText(steps_text(b))
+        box.exec()
+
+    def undo(self, b):
+        if QMessageBox.question(self, "Undo", f"Undo “{b['title']}”?\n\nA file that was changed since is left "
+                                "alone and reported.") != QMessageBox.Yes:
             return
-        self.btn_undo.setEnabled(False)
 
         def done(result):
             n, skipped = result
@@ -186,8 +306,7 @@ class HistoryDialog(QDialog):
             if skipped:
                 msg += "\n\nLeft alone:\n" + "\n".join(f"• {s}" for s in skipped[:10])
             QMessageBox.information(self, "Undo", msg)
-            if self.on_change:
-                self.on_change()
+            self.changed.emit()
 
         def fail(msg):
             self.reload()

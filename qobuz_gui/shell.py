@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSizePolicy, QStackedWidget, QWidget
 
 from . import theme
 
@@ -10,7 +10,8 @@ from . import theme
 PLACES = [
     ("find", "Find", [("Search", "search"), ("Discover", "discover")]),
     ("downloads", "Downloads", [("Downloads", "download"), ("Playlist sync", "sync")]),
-    ("library", "Library", [("Ready to send", "library"), ("Missing albums", "missing"), ("Problems", "problems")]),
+    ("library", "Library", [("Ready to send", "library"), ("Missing albums", "missing"), ("Problems", "problems"),
+                            ("History", "history")]),
     ("settings", "Settings", [("Settings", "settings"), ("Tools", "tools")]),
 ]
 
@@ -88,7 +89,8 @@ class TopBar(QWidget):
 
 
 class Strip(QWidget):
-    """The pages of the current place, as underlined labels. Hidden when the place has a single page."""
+    """The pages of the current place, as underlined labels with a count, and on the right the buttons of the page
+    that is showing. Hidden when the place has a single page and that page has no buttons here."""
     pageChosen = Signal(str)
 
     def __init__(self, parent=None):
@@ -100,9 +102,21 @@ class Strip(QWidget):
         self.lay.setContentsMargins(16, 0, 16, 0)
         self.lay.setSpacing(0)
         self.lay.addStretch(1)
+        self.actions = QStackedWidget()
+        self.actions.addWidget(QWidget())                 # the empty one, for pages without buttons here
+        self.actions.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        self.lay.addWidget(self.actions)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.buttons = {}
+        self._labels = {}
+        self._counts = {}
+        self._bars = {}
+
+    def add_actions(self, key, widget):
+        """The buttons a page shows on the right of the strip while it is the current page."""
+        self._bars[key] = widget
+        self.actions.addWidget(widget)
 
     def set_pages(self, pages, current):
         """pages: [(label, key)] that are available now."""
@@ -111,8 +125,9 @@ class Strip(QWidget):
             b.setParent(None)
             b.deleteLater()
         self.buttons = {}
+        self._labels = {}
         for i, (label, key) in enumerate(pages):
-            b = QPushButton(label)
+            b = QPushButton()
             b.setCheckable(True)
             b.setProperty("strip", True)
             b.setFocusPolicy(Qt.TabFocus)
@@ -122,8 +137,23 @@ class Strip(QWidget):
             b.clicked.connect(lambda _c=False, k=key: self.pageChosen.emit(k))
             self.group.addButton(b)
             self.buttons[key] = b
+            self._labels[key] = label
+            self._show_label(key)
             self.lay.insertWidget(i, b)
-        self.setVisible(len(pages) > 1)
+        bar = self._bars.get(current)
+        self.actions.setCurrentWidget(bar if bar is not None else self.actions.widget(0))
+        self.setVisible(len(pages) > 1 or bar is not None)
+
+    def set_count(self, key, n):
+        """A number beside a page's name (nothing for 0 or None)."""
+        self._counts[key] = n
+        if key in self.buttons:
+            self._show_label(key)
+
+    def _show_label(self, key):
+        n = self._counts.get(key)
+        label = self._labels[key]
+        self.buttons[key].setText(f"{label}  {n:,}" if n else label)
 
     def labels(self):
-        return [b.text() for b in self.buttons.values()]
+        return [self._labels[k] for k in self.buttons]

@@ -1,17 +1,18 @@
-"""Library health tab: the Library doctor and Complete my artists."""
+"""Library → Problems (the library doctor) and Library → Missing albums (complete my artists)."""
 
+import dataclasses
 import datetime
-import html
 import os
 
 from PySide6.QtCore import QThread, Qt, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QDesktopServices
+from PySide6.QtGui import QBrush, QDesktopServices
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
-    QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+    QMessageBox, QProgressBar, QPushButton, QTableWidgetItem, QTabWidget, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
-from . import automation, doctor, history, matching, musicbrainz, navidrome, prefs, qobuz_guard, rules, safeio, studio, theme
+from . import automation, doctor, history, matching, navidrome, prefs, qobuz_guard, rows, rules, safeio, studio, theme
 from .client import run_async
 from .library_tab import library_folder
 from .studio_dialog import EMPTY_LIST, StudioCompare, no_list_found
@@ -122,6 +123,11 @@ def run_fix_plans(plans, problems=()):
     return done, failed
 
 
+def studio_copy(completion, missing):
+    """The same artist with only some of the missing albums (for Export ticked)."""
+    return dataclasses.replace(completion, missing=list(missing))
+
+
 def _cell(text, tip=None, colour=None, align=None):
     c = QTableWidgetItem(str(text))
     c.setToolTip(tip or str(text))
@@ -132,10 +138,39 @@ def _cell(text, tip=None, colour=None, align=None):
     return c
 
 
+def _bar(name):
+    """A row under the strip, for filters (the bar colour of the window, a line under it)."""
+    w = QWidget()
+    w.setObjectName(name)
+    w.setAttribute(Qt.WA_StyledBackground, True)
+    lay = QHBoxLayout(w)
+    lay.setContentsMargins(16, 6, 16, 6)
+    lay.setSpacing(12)
+    return w, lay
+
+
+def _actions(*widgets):
+    w = QWidget()
+    lay = QHBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(8)
+    for x in widgets:
+        lay.addWidget(x)
+    return w
+
+
+def problem_label(issue):
+    """The problem's name without its rule number ("R1 · More than one copy" -> "More than one copy")."""
+    label = issue.extra.get("label") or doctor.LABELS[issue.kind]
+    return label.split(" · ", 1)[1] if " · " in label else label
+
+
 class HealthTab(QWidget):
     # previous completion, issues, completion, quiet (started by the background check)
     scanFinished = Signal(object, object, object, bool)
     scanFailed = Signal(str, bool)          # reason, quiet — a failed or stopped scan
+    countsChanged = Signal(int, int)        # missing albums, problems (not counting hidden ones)
+    browseArtist = Signal(str)              # Open artist: show the artist on the Search page
 
     def __init__(self, session, download_tab, status, parent=None):
         super().__init__(parent)
@@ -148,127 +183,128 @@ class HealthTab(QWidget):
         self.worker = None
         self.issues = []
         self.completion = []
+        self._checked_at = ""
 
-        # --- scan bar
-        self.btn_scan = QPushButton("Scan library")
-        self.btn_scan.setDefault(True)
-        self.btn_stop = QPushButton("Stop")
-        self.btn_stop.setVisible(False)
-        self.use_mb = QCheckBox("MusicBrainz check (Qobuz checks only)")
-        self.use_mb.setChecked(prefs.get_bool("doctor_use_mb", True))
-        self.use_mb.setToolTip(musicbrainz.LIMITATION)
+        # while a scan runs: what it is doing, and Stop
         self.progress = QProgressBar()
-        self.progress.setVisible(False)
-        self.last_scan = QLabel("")
-        self.last_scan.setEnabled(False)
-        bar = QHBoxLayout()
-        self.btn_report = QPushButton("Library report")
-        self.btn_report.setToolTip("Measure the library against the rules and write a report folder "
-                                   "(numbers, CSV lists, a spot-check sample). Nothing is changed.")
-        bar.addWidget(self.btn_scan)
-        bar.addWidget(self.btn_report)
-        bar.addWidget(self.btn_stop)
-        bar.addWidget(self.use_mb)
-        bar.addWidget(self.progress, 1)
-        bar.addWidget(self.last_scan, 1)
-        note = QLabel("The scan reads your library from Navidrome and checks your folders: duplicates, wrong letter, "
-                      "split albums, missing covers. Missing albums compares your albums with Wikipedia's "
-                      "studio-album lists (one request a second, and answers are kept for 30 days, so the first "
-                      "scan of a big library is slow and later ones are quick). It does not contact Qobuz. The "
-                      "checks that need Qobuz's catalogue (Hi-Res or explicit version available, missing tracks, "
-                      "covers to download) run only for artists you choose, in Missing albums → Check on Qobuz.")
-        note.setWordWrap(True)
-        note.setEnabled(False)
+        self.btn_stop = QPushButton("Stop")
+        self.scanbar, sl = _bar("scanbar")
+        sl.addWidget(self.progress, 1)
+        sl.addWidget(self.btn_stop)
+        self.scanbar.setVisible(False)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_doctor(), "Library doctor")
-        self.tabs.addTab(self._build_artists(), "Complete my artists")
+        self.tabs.addTab(self._build_doctor(), "Problems")
+        self.tabs.addTab(self._build_artists(), "Missing albums")
 
         lay = QVBoxLayout(self)
-        lay.addLayout(bar)
-        lay.addWidget(note)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self.scanbar)
         lay.addWidget(self.tabs, 1)
 
-        self.btn_scan.clicked.connect(self.scan)
-        self.btn_report.clicked.connect(self.run_report)
         self._report_dir = None
         self.download_tab.runner.jobChanged.connect(self._report_job_changed)
+        self.download_tab.runner.jobChanged.connect(lambda _j: self._queue_states())
+        self.download_tab.runner.queueChanged.connect(self._queue_states)
         self.btn_stop.clicked.connect(self._stop)
-        self.use_mb.toggled.connect(lambda on: prefs.set_value("doctor_use_mb", on))
 
         when, issues, completion = doctor.load_results()
         if when:
             self._show_results(issues, completion, when)
         else:
-            self.last_scan.setText("Not scanned yet.")
+            self._set_checked("Not checked yet")
+            self._fill_issues()
+            self._fill_tree()
 
-    # ================= Doctor ====================================================
+    @staticmethod
+    def use_musicbrainz():
+        return prefs.get_bool("doctor_use_mb", True)
+
+    def _check_again_button(self):
+        b = QPushButton("Check again")
+        b.setToolTip("Read the library from Navidrome and check it again: duplicates, wrong letter, split albums, "
+                     "missing covers, and your albums against the studio-album lists (Wikipedia answers are kept for "
+                     "30 days). It does not contact Qobuz.")
+        b.clicked.connect(lambda: self.scan())
+        return b
+
+    def _set_checked(self, text):
+        self._checked_at = text
+        for label in (self.checked_problems, self.checked_missing):
+            label.setText(text)
+
+    # ================= Problems ==================================================
     def _build_doctor(self):
         self.kind_filter = QComboBox()
-        self.kind_filter.addItem("All problems", "")
+        self.kind_filter.addItem("All kinds", "")
         self.kind_filter.addItem("Rule breaks only (R1–R5)", "rules")
         for k, label in doctor.LABELS.items():
             self.kind_filter.addItem(label, k)
-        self.show_ignored = QCheckBox("Show exceptions")
-        self.show_ignored.setToolTip("Problems you marked as accepted exceptions")
+        self.kind_filter.setToolTip("\n\n".join(f"{k} {n}: {t}" for k, (n, t) in rules.RULES.items()))
+        self.show_ignored = QCheckBox("Show hidden")
+        self.show_ignored.setToolTip("Problems you hid because they are fine as they are")
         self.rules_line = QLabel("")
         self.rules_line.setTextFormat(Qt.RichText)
-        self.rules_line.setWordWrap(True)
+        self.rules_line.setProperty("muted", True)
         self.rules_line.setToolTip("\n\n".join(f"{k} {n}: {t}" for k, (n, t) in rules.RULES.items()))
-        self.summary = QLabel("")
-        top = QHBoxLayout()
-        top.addWidget(QLabel("Show:"))
+        self.checked_problems = QLabel("")
+        self.checked_problems.setProperty("muted", True)
+        bar, top = _bar("subbar")
         top.addWidget(self.kind_filter)
         top.addWidget(self.show_ignored)
         top.addStretch(1)
-        top.addWidget(self.summary)
+        top.addWidget(self.rules_line)
+        top.addWidget(self.checked_problems)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["", "Problem", "Artist", "Album", "Details"])
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSortingEnabled(True)
+        self.table = rows.table(["", "Problem", "Album", "What was found", ""], stretch=(3,))
         hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        for c in (1, 2):
-            hh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(3, QHeaderView.Stretch)
-        hh.setSectionResizeMode(4, QHeaderView.Stretch)
+        hh.setSectionResizeMode(2, QHeaderView.Interactive)
+        self.table.setColumnWidth(2, 300)
+        rows.fixed(self.table, 4, 190)
+        self.table.setSortingEnabled(True)
+        self.table.sortByColumn(2, Qt.AscendingOrder)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._issue_menu)
+        self.table.doubleClicked.connect(lambda _i: self._open_folder())
+        self._issue_buttons = rows.SelectedRowWidget(self.table, 4, self._issue_buttons_for)
+        self.issue_empty = QLabel("")
+        self.issue_empty.setObjectName("empty")
+        self.issue_empty.setAlignment(Qt.AlignCenter)
+        self.issue_empty.setWordWrap(True)
 
-        self.btn_all = QPushButton("Tick all shown")
-        self.btn_none = QPushButton("Untick all")
+        # on the right of the strip
+        self.btn_qobuz_problems = QPushButton("Check on Qobuz…")
+        self.btn_qobuz_problems.setToolTip("Hi-Res or explicit version available, missing tracks, covers to "
+                                           "download: for the artists of the ticked problems, within today's Qobuz "
+                                           "request limit")
+        self.safe_note = QLabel("Off in Safe mode")
+        self.safe_note.setProperty("muted", True)
+        self.btn_report = QPushButton("Save library report…")
+        self.btn_report.setToolTip("Measure the library against the rules and write a report folder "
+                                   "(numbers, CSV lists, a spot-check sample). Nothing is changed.")
         self.btn_fix = QPushButton("Fix ticked")
-        self.btn_ignore = QPushButton("Mark as exception")
-        self.btn_ignore.setToolTip("Accept these as they are: they no longer count as rule breaks "
-                                   "(Show exceptions brings them back)")
-        self.btn_folder = QPushButton("Open folder")
-        self.fix_hint = QLabel("")
-        self.fix_hint.setEnabled(False)
-        self.fix_hint.setWordWrap(True)
-        actions = QHBoxLayout()
-        actions.addWidget(self.btn_all)
-        actions.addWidget(self.btn_none)
-        actions.addWidget(self.btn_folder)
-        actions.addWidget(self.fix_hint, 1)
-        actions.addWidget(self.btn_ignore)
-        actions.addWidget(self.btn_fix)
+        theme.primary(self.btn_fix)
+        self.btn_scan = self._check_again_button()
+        self.btn_scan.setDefault(True)
+        self.problems_bar = _actions(self.btn_qobuz_problems, self.safe_note, self.btn_report, self.btn_fix,
+                                     self.btn_scan)
 
         w = QWidget()
         v = QVBoxLayout(w)
-        v.addLayout(top)
-        v.addWidget(self.rules_line)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        v.addWidget(bar)
         v.addWidget(self.table, 1)
-        v.addLayout(actions)
+        v.addWidget(self.issue_empty, 1)
 
         self.kind_filter.currentIndexChanged.connect(self._fill_issues)
         self.show_ignored.toggled.connect(self._fill_issues)
-        self.btn_all.clicked.connect(lambda: self._tick(True))
-        self.btn_none.clicked.connect(lambda: self._tick(False))
         self.btn_fix.clicked.connect(self._fix)
-        self.btn_ignore.clicked.connect(self._ignore)
-        self.btn_folder.clicked.connect(self._open_folder)
-        self.table.itemSelectionChanged.connect(self._selection_hint)
+        self.btn_report.clicked.connect(self.run_report)
+        self.btn_qobuz_problems.clicked.connect(
+            lambda: self._qobuz_check(sorted({i.artist for i in self._issue_rows()})))
+        self.table.itemChanged.connect(lambda item: self._ticks_changed() if item.column() == 0 else None)
         return w
 
     def _ignored(self):
@@ -289,6 +325,8 @@ class HealthTab(QWidget):
             return not kind or i.kind == kind
         shown = [i for i in self.issues
                  if wanted(i) and (self.show_ignored.isChecked() or i.key not in ignored)]
+        self._issue_buttons.clear()
+        self._filling_issues = True
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(shown))
         for r, issue in enumerate(shown):
@@ -297,33 +335,65 @@ class HealthTab(QWidget):
             check.setCheckState(Qt.Unchecked)
             check.setData(Qt.UserRole, self.issues.index(issue))
             self.table.setItem(r, 0, check)
-            colour = QColor(theme.WARN) if issue.kind in (doctor.UNOFFICIAL, doctor.SPLIT, doctor.MISSING_TRACKS,
-                                             doctor.DUPLICATE, doctor.LOCATION) else None
-            label = issue.extra.get("label") or doctor.LABELS[issue.kind]
-            if issue.key in ignored:
-                label += " (exception)"
-            self.table.setItem(r, 1, _cell(label, colour=colour))
-            self.table.setItem(r, 2, _cell(issue.artist))
-            self.table.setItem(r, 3, _cell(issue.album, tip=issue.folder or issue.album))
-            self.table.setItem(r, 4, _cell(issue.detail))
+            hidden = issue.key in ignored
+            name = _cell(problem_label(issue) + (" (hidden)" if hidden else ""),
+                         tip=(f"Rule {issue.rule}: {rules.RULES[issue.rule][1]}" if issue.rule in rules.RULES
+                              else problem_label(issue)))
+            if hidden:
+                name.setData(rows.TONE, "text2")
+            self.table.setItem(r, 1, name)
+            album = _cell(issue.album, tip=issue.folder or issue.album)
+            album.setData(rows.SUB, issue.artist)
+            album.setData(Qt.DecorationRole, rows.letter_icon(issue.artist or issue.album))
+            album.setData(Qt.UserRole + 1, issue.folder)
+            self.table.setItem(r, 2, album)
+            found = _cell(issue.detail)
+            found.setData(rows.SUB, "Fix: " + FIX_TEXT[issue.kind][0].lower() + FIX_TEXT[issue.kind][1:])
+            self.table.setItem(r, 3, found)
+            self.table.setItem(r, 4, _cell(""))
         self.table.setSortingEnabled(True)
-        counts = {}
-        for i in self.issues:
-            if i.key not in ignored:
-                counts[i.kind] = counts.get(i.kind, 0) + 1
-        self.summary.setText(" · ".join(f"{doctor.LABELS[k]}: {n}" for k, n in counts.items()
-                                        if not doctor.RULE_OF.get(k)) or "")
-        # one line per rule: how many breaks, how many accepted exceptions
+        self._filling_issues = False
+        self._load_issue_covers([i.folder for i in shown if i.folder])
+
+        n = sum(1 for i in self.issues if i.key not in ignored)
+        if not self.issues:
+            text = ("No problems found." if self._checked_at and self._checked_at != "Not checked yet" else
+                    "Press Check again to look for problems in your library: more than one copy, wrong letter "
+                    "folder, albums split in Navidrome, missing covers.")
+        elif not shown:
+            text = "Nothing here with these filters."
+        else:
+            text = ""
+        self.issue_empty.setText(text)
+        self.issue_empty.setVisible(bool(text))
+        self.table.setVisible(not text)
+        # one short mark per rule: ✔ when kept, else how many breaks
         parts = []
-        for code, (name, _text) in rules.RULES.items():
+        for code in rules.RULES:
             kinds = [k for k, r in doctor.RULE_OF.items() if r == code]
             breaks = sum(1 for i in self.issues if i.kind in kinds and i.key not in ignored)
-            exc = sum(1 for i in self.issues if i.kind in kinds and i.key in ignored)
-            mark = "✔" if not breaks else "✘"
-            colour = theme.OK if not breaks else theme.WARN
-            parts.append(f"<span style='color:{colour}'>{mark}</span> <b>{code}</b> {html.escape(name)}: "
-                         f"{breaks}" + (f" <i>(+{exc} exception{'s' if exc != 1 else ''})</i>" if exc else ""))
-        self.rules_line.setText("&nbsp;&nbsp;·&nbsp;&nbsp;".join(parts) if self.issues is not None else "")
+            parts.append(f"{code} " + (theme.span("✔", theme.OK) if not breaks else theme.span(str(breaks), theme.WARN)))
+        self.rules_line.setText("&nbsp;&nbsp;".join(parts) if self.issues else "")
+        self._problem_count = n
+        self._emit_counts()
+        self._ticks_changed()
+
+    def _load_issue_covers(self, folders):
+        if not folders:
+            return
+        folders = list(dict.fromkeys(folders))[:300]
+
+        def done(images):
+            for r in range(self.table.rowCount()):
+                item = self.table.item(r, 2)
+                img = images.get(item.data(Qt.UserRole + 1)) if item is not None else None
+                if img is not None:
+                    item.setData(Qt.DecorationRole, rows.image_icon(img))
+        run_async(lambda: rows.read_covers(folders), done, lambda _m: None)
+
+    def _emit_counts(self):
+        missing = sum(len(c.missing) for c in self.completion if c.total)
+        self.countsChanged.emit(missing, getattr(self, "_problem_count", 0))
 
     def _issue_rows(self, ticked=True):
         out = []
@@ -339,25 +409,58 @@ class HealthTab(QWidget):
         for r in range(self.table.rowCount()):
             self.table.item(r, 0).setCheckState(Qt.Checked if on else Qt.Unchecked)
 
-    def _selection_hint(self):
-        sel = self._issue_rows(ticked=False)
-        if len(sel) == 1:
-            self.fix_hint.setText(f"Fix: {FIX_TEXT[sel[0].kind]}")
-        else:
-            self.fix_hint.setText("")
+    def _ticks_changed(self):
+        if getattr(self, "_filling_issues", False):
+            return
+        n = len(self._issue_rows())
+        self.btn_fix.setText(f"Fix {n} ticked" if n else "Fix ticked")
+        self.btn_fix.setEnabled(bool(n))
+        safe = prefs.safe_mode()
+        self.btn_qobuz_problems.setEnabled(bool(n) and not safe and not self.busy())
+        self.safe_note.setVisible(safe)
+
+    def _issue_buttons_for(self, row):
+        c = self.table.item(row, 0)
+        if c is None:
+            return None
+        issue = self.issues[c.data(Qt.UserRole)]
+        widgets = []
+        if issue.folder:
+            folder = rows.quiet_button("Open folder", issue.folder)
+            folder.clicked.connect(self._open_folder)
+            widgets.append(folder)
+        hidden = self._is_exception(issue, self._ignored())
+        hide = rows.quiet_button("Show again" if hidden else "Hide",
+                                 "Bring it back into the list" if hidden else
+                                 "It is fine as it is: no longer counted as a problem (Show hidden brings it back)")
+        hide.clicked.connect(lambda: self._hide([issue], not hidden))
+        widgets.append(hide)
+        return rows.button_row(*widgets)
+
+    def _issue_menu(self, pos):
+        menu = QMenu(self)
+        menu.addAction("Tick all shown", lambda: self._tick(True))
+        menu.addAction("Untick all", lambda: self._tick(False))
+        ticked = self._issue_rows()
+        if ticked:
+            menu.addSeparator()
+            menu.addAction(f"Hide {len(ticked)} ticked", lambda: self._hide(ticked, True))
+        menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _open_folder(self):
         for i in self._issue_rows(ticked=False)[:5]:
             if i.folder and os.path.isdir(i.folder):
                 QDesktopServices.openUrl(QUrl.fromLocalFile(i.folder))
 
-    def _ignore(self):
-        ticked = self._issue_rows()
-        if not ticked:
-            return
-        ignored = self._ignored() | {i.key for i in ticked}
-        prefs.set_json(IGNORED, sorted(ignored))
+    def _hide(self, issues, on=True):
+        stored = self._ignored()
+        keys = {i.key for i in issues} | {i.legacy_key for i in issues}
+        stored = (stored | {i.key for i in issues}) if on else (stored - keys)
+        prefs.set_json(IGNORED, sorted(stored))
         self._fill_issues()
+
+    def _ignore(self):
+        self._hide(self._issue_rows(), True)
 
     def _fix(self):
         ticked = self._issue_rows()
@@ -438,155 +541,333 @@ class HealthTab(QWidget):
         if navidrome.configured() and prefs.get_bool(prefs.NAVIDROME_RESCAN, True):
             run_async(lambda: navidrome.Navidrome.from_settings().start_scan(), None, None)
 
-    # ================= Complete my artists =========================================
+    # ================= Missing albums ===============================================
     def _build_artists(self):
-        self.hide_complete = QCheckBox("Hide complete artists")
-        self.hide_complete.setChecked(True)
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText("Filter artists")
+        self.filter.setClearButtonEnabled(True)
+        self.filter.setMaximumWidth(240)
         self.sort_mode = QComboBox()
         self.sort_mode.addItem("Closest to complete first", "close")
         self.sort_mode.addItem("Most missing first", "missing")
         self.sort_mode.addItem("Artist name", "name")
+        self.hide_complete = QCheckBox("Hide complete artists")
+        self.hide_complete.setChecked(True)
         self.art_summary = QLabel("")
-        top = QHBoxLayout()
+        self.art_summary.setProperty("muted", True)
+        self.checked_missing = QLabel("")
+        self.checked_missing.setProperty("muted", True)
+        bar, top = _bar("subbar")
+        top.addWidget(self.filter)
         top.addWidget(self.sort_mode)
         top.addWidget(self.hide_complete)
         top.addStretch(1)
         top.addWidget(self.art_summary)
+        top.addWidget(self.checked_missing)
 
-        self.art_table = QTableWidget(0, 4)
-        self.art_table.setHorizontalHeaderLabels(["Artist", "Studio albums", "Complete", "Missing"])
-        self.art_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.art_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.art_table.verticalHeader().setVisible(False)
-        ah = self.art_table.horizontalHeader()
-        ah.setSectionResizeMode(0, QHeaderView.Stretch)
-        for c in (1, 2, 3):
-            ah.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        self.tree = QTreeWidget()
+        self.tree.setObjectName("rows")
+        self.tree.setColumnCount(3)
+        self.tree.setHeaderLabels(["Artist", "Studio albums", ""])
+        self.tree.setItemDelegate(rows.Lines(self.tree, rows.ROW_ONE))
+        self.tree.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setMouseTracking(True)
+        self.tree.setAllColumnsShowFocus(True)
+        th = self.tree.header()
+        th.setStretchLastSection(False)
+        th.setSectionResizeMode(0, QHeaderView.Stretch)
+        th.setSectionResizeMode(1, QHeaderView.Stretch)
+        th.setSectionResizeMode(2, QHeaderView.Fixed)
+        self.tree.setColumnWidth(2, 230)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._tree_menu)
+        self.missing_empty = QLabel("")
+        self.missing_empty.setObjectName("empty")
+        self.missing_empty.setAlignment(Qt.AlignCenter)
+        self.missing_empty.setWordWrap(True)
 
-        self.missing_title = QLabel("Select an artist to see the missing albums.")
-        self.missing_title.setWordWrap(True)
-        self.missing_table = QTableWidget(0, 4)
-        self.missing_table.setHorizontalHeaderLabels(["", "Album", "Year", "Quality"])
-        self.missing_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.missing_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.missing_table.verticalHeader().setVisible(False)
-        mh = self.missing_table.horizontalHeader()
-        mh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        mh.setSectionResizeMode(1, QHeaderView.Stretch)
-        for c in (2, 3):
-            mh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
-        self.btn_get_missing = QPushButton("Download ticked")
-        self.btn_get_all = QPushButton("Download everything missing for selected artists")
-        self.btn_export = QPushButton("Export missing…")
-        self.btn_export.setToolTip("Save the missing albums of the selected artists (or of every artist shown, when "
-                                   "none is selected) as a CSV or text file")
-        self.btn_compare = QPushButton("Compare Qobuz / Wikipedia…")
-        self.btn_compare.setToolTip("See both lists of studio albums for this artist side by side and choose "
-                                    "which one to count (remembered for this artist)")
-        self.btn_compare.setEnabled(False)
+        # on the right of the strip
         self.btn_qobuz_check = QPushButton("Check on Qobuz…")
         self.btn_qobuz_check.setEnabled(not prefs.safe_mode())
         self.btn_qobuz_check.setToolTip("Hi-Res / explicit version available, missing tracks, covers to download — "
-                                        "for the selected artists only, within today's Qobuz request limit "
-                                        "(Settings → Qobuz contact). Nothing contacts Qobuz in the background.")
-        right = QWidget()
-        rv = QVBoxLayout(right)
-        rv.setContentsMargins(0, 0, 0, 0)
-        rv.addWidget(self.missing_title)
-        rv.addWidget(self.missing_table, 1)
-        rb = QHBoxLayout()
-        rb.addWidget(self.btn_compare)
-        rb.addWidget(self.btn_qobuz_check)
-        rb.addWidget(self.btn_get_all)
-        rb.addWidget(self.btn_export)
-        rb.addStretch(1)
-        rb.addWidget(self.btn_get_missing)
-        rv.addLayout(rb)
+                                        "for the ticked (or selected) artists only, within today's Qobuz request "
+                                        "limit (Settings → Qobuz contact). Nothing contacts Qobuz in the background.")
+        self.btn_export = QPushButton("Export ticked…")
+        self.btn_export.setToolTip("Save the ticked missing albums (or every one shown, when nothing is ticked) as "
+                                   "a CSV or text file")
+        self.btn_get_missing = QPushButton("Download ticked")
+        theme.primary(self.btn_get_missing)
+        self.btn_scan_missing = self._check_again_button()
+        self.missing_bar = _actions(self.btn_qobuz_check, self.btn_export, self.btn_get_missing,
+                                    self.btn_scan_missing)
 
-        split = QSplitter(Qt.Horizontal)
-        split.addWidget(self.art_table)
-        split.addWidget(right)
-        split.setSizes([480, 520])
-
-        note = QLabel("Counts official studio albums only (checked on MusicBrainz when it knows the artist, "
-                      "otherwise by Qobuz's release type with broadcasts and similar releases left out). "
-                      "Live albums, compilations, EPs and singles aren't counted.")
+        note = QLabel("Counts official studio albums only (from Wikipedia, or Qobuz's release types checked on "
+                      "MusicBrainz). Live albums, compilations, EPs and singles aren't counted.")
         note.setWordWrap(True)
-        note.setEnabled(False)
+        note.setProperty("muted", True)
+        foot, fl = _bar("foot")
+        fl.addWidget(note, 1)
 
         w = QWidget()
         v = QVBoxLayout(w)
-        v.addLayout(top)
-        v.addWidget(split, 1)
-        v.addWidget(note)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        v.addWidget(bar)
+        v.addWidget(self.tree, 1)
+        v.addWidget(self.missing_empty, 1)
+        v.addWidget(foot)
 
-        self.sort_mode.currentIndexChanged.connect(self._fill_artists)
-        self.hide_complete.toggled.connect(self._fill_artists)
-        self.art_table.itemSelectionChanged.connect(self._show_missing)
+        self.sort_mode.currentIndexChanged.connect(self._fill_tree)
+        self.hide_complete.toggled.connect(self._fill_tree)
+        self.filter.textChanged.connect(self._fill_tree)
+        self.tree.itemChanged.connect(self._tree_ticked)
+        self.tree.currentItemChanged.connect(self._current_changed)
+        self.tree.itemDoubleClicked.connect(lambda item, _c: self._compare_lists() if item.parent() is None else None)
         self.btn_get_missing.clicked.connect(self._download_ticked_missing)
-        self.btn_get_all.clicked.connect(self._download_all_missing)
         self.btn_export.clicked.connect(self._export_missing)
-        self.btn_compare.clicked.connect(self._compare_lists)
-        self.btn_qobuz_check.clicked.connect(self._qobuz_check)
+        self.btn_qobuz_check.clicked.connect(lambda: self._qobuz_check())
         return w
 
+    @staticmethod
+    def source_label(c):
+        if c.source == studio.WIKI:
+            return "edited by you" if studio.Choice.load().override_for(c.artist) else "Wikipedia"
+        return "Qobuz's list" if c.verified else "Qobuz's list, unchecked"
+
     def _sorted_completion(self):
-        rows = [c for c in self.completion if c.total and not (self.hide_complete.isChecked() and not c.missing)]
+        words = self.filter.text().casefold().split() if hasattr(self, "filter") else []
+        rows_ = [c for c in self.completion if c.total and not (self.hide_complete.isChecked() and not c.missing)
+                 and all(w in c.artist.casefold() for w in words)]
         mode = self.sort_mode.currentData()
         if mode == "close":
-            rows.sort(key=lambda c: (-(c.owned / c.total), len(c.missing), c.artist.casefold()))
+            rows_.sort(key=lambda c: (-(c.owned / c.total), len(c.missing), c.artist.casefold()))
         elif mode == "missing":
-            rows.sort(key=lambda c: (-len(c.missing), c.artist.casefold()))
+            rows_.sort(key=lambda c: (-len(c.missing), c.artist.casefold()))
         else:
-            rows.sort(key=lambda c: c.artist.casefold())
-        return rows
+            rows_.sort(key=lambda c: c.artist.casefold())
+        return rows_
 
-    def _fill_artists(self):
-        rows = self._sorted_completion()
-        self.art_table.setRowCount(len(rows))
-        for r, c in enumerate(rows):
-            if c.source == studio.WIKI:
-                name = _cell(c.artist + "  ·  Wikipedia", tip=f"Studio albums from Wikipedia ({c.note})")
-            else:
-                name = _cell(c.artist + ("" if c.verified else "  ·  unverified"),
-                             tip=(c.note + "\n" if c.note else "") + (
-                                 "Checked against MusicBrainz's official list" if c.verified
-                                 else "Not checked on MusicBrainz — based on Qobuz's release types"))
-            name.setData(Qt.UserRole, self.completion.index(c))
-            self.art_table.setItem(r, 0, name)
-            self.art_table.setItem(r, 1, _cell(f"{c.owned} of {c.total}", align=Qt.AlignCenter))
-            pct = int(round(100 * c.owned / c.total))
-            self.art_table.setItem(r, 2, _cell(f"{pct}%", colour=QColor(theme.OK) if pct == 100 else None, align=Qt.AlignCenter))
-            self.art_table.setItem(r, 3, _cell(str(len(c.missing)), align=Qt.AlignCenter))
+    def _queued(self):
+        """Jobs in the download queue by their title ("Artist — Album", lower case)."""
+        return {j.title.casefold(): j for j in self.download_tab.runner.jobs}
+
+    @staticmethod
+    def _job_state(job):
+        """(text, dot colour) of an album that is in the download queue."""
+        if job is None:
+            return "", None
+        if job.status == "running":
+            return f"Downloading {job.percent}%" if job.percent else "Downloading", "info"
+        if job.status == "queued":
+            return "Waiting", "text3"
+        if job.status == "done":
+            return "Downloaded", "ok"
+        if job.status == "failed":
+            return "Download failed", "bad"
+        return "Stopped", "text3"
+
+    def _fill_tree(self, *_args):
+        keep = self._current_artist()
+        self._filling_tree = True
+        self.tree.clear()
+        self._artist_items = {}
+        queued = self._queued()
+        for c in self._sorted_completion():
+            top = QTreeWidgetItem(self.tree)
+            top.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+            top.setText(0, c.artist)
+            top.setData(0, rows.BOLD, True)
+            top.setData(0, rows.AFTER, self.source_label(c))
+            top.setData(0, Qt.UserRole, self.completion.index(c))
+            top.setToolTip(0, (f"Studio albums from Wikipedia ({c.note})" if c.source == studio.WIKI else
+                               ("Checked against MusicBrainz's official list" if c.verified
+                                else "Not checked on MusicBrainz — based on Qobuz's release types")))
+            top.setCheckState(0, Qt.Unchecked)
+            for n, m in enumerate(c.missing):
+                child = QTreeWidgetItem(top)
+                title = m["title"] + (" [E]" if m.get("explicit") else "")
+                child.setText(0, title)
+                bits = [str(m.get("year") or "")]
+                bits.append(m.get("quality") or ("" if m.get("url") else "No Qobuz link yet"))
+                child.setData(0, rows.AFTER, "   ".join(b for b in bits if b))
+                child.setData(0, Qt.UserRole, n)
+                job = queued.get(f"{c.artist} — {m['title']}".casefold())
+                text, dot = self._job_state(job)
+                child.setText(1, text)
+                child.setData(1, rows.DOT, dot)
+                child.setData(1, rows.TONE, "text2")
+                if job is None or job.status in ("failed", "stopped"):
+                    child.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+                    child.setCheckState(0, Qt.Unchecked)
+                else:
+                    child.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            self._artist_summary(top, c, queued)
+            self._artist_items[c.artist] = top
+            if not any(top.child(k).flags() & Qt.ItemIsUserCheckable for k in range(top.childCount())):
+                top.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)      # everything is already queued
+                top.setData(0, Qt.CheckStateRole, None)
+        self._row_widget_item = None
+        self._filling_tree = False
+        shown = self.tree.topLevelItemCount()
+        if not self.completion:
+            text = ("Press Check again to compare your albums with each artist's studio albums."
+                    if self._checked_at in ("", "Not checked yet") else "No artists to compare yet.")
+        elif not shown:
+            text = "Nothing here with these filters." if self.filter.text() or not self.hide_complete.isChecked() \
+                else "Every artist is complete."
+        else:
+            text = ""
+        self.missing_empty.setText(text)
+        self.missing_empty.setVisible(bool(text))
+        self.tree.setVisible(not text)
         done = sum(1 for c in self.completion if c.total and not c.missing)
-        self.art_summary.setText(f"{done} of {sum(1 for c in self.completion if c.total)} artists complete")
+        total = sum(1 for c in self.completion if c.total)
+        self._done_text = f"{done} of {total} artists complete" if total else ""
+        if keep is not None:
+            self._reselect(keep)
+        self._tree_ticked()
+        self._emit_counts()
+
+    def _artist_summary(self, top, c, queued=None):
+        queued = self._queued() if queued is None else queued
+        active = sum(1 for m in c.missing
+                     if (j := queued.get(f"{c.artist} — {m['title']}".casefold())) is not None
+                     and j.status in ("queued", "running"))
+        running = sum(1 for m in c.missing
+                      if (j := queued.get(f"{c.artist} — {m['title']}".casefold())) is not None and j.status == "running")
+        top.setText(1, f"{c.owned} of {c.total}")
+        top.setData(1, rows.BAR, (c.owned, active, c.total))
+        after = []
+        if running:
+            after.append(f"{running} downloading")
+        if active - running:
+            after.append(f"{active - running} waiting")
+        top.setData(1, rows.AFTER, ", ".join(after))
+
+    def _queue_states(self):
+        """The download queue changed: refresh the Downloading / Waiting marks without rebuilding the list."""
+        if not getattr(self, "_artist_items", None):
+            return
+        queued = self._queued()
+        self._filling_tree = True
+        for artist, top in self._artist_items.items():
+            c = self.completion[top.data(0, Qt.UserRole)]
+            for k in range(top.childCount()):
+                child = top.child(k)
+                m = c.missing[child.data(0, Qt.UserRole)]
+                text, dot = self._job_state(queued.get(f"{c.artist} — {m['title']}".casefold()))
+                if child.text(1) != text:
+                    child.setText(1, text)
+                    child.setData(1, rows.DOT, dot)
+            self._artist_summary(top, c, queued)
+        self._filling_tree = False
+
+    def ticked_missing(self):
+        """[(completion, missing album)] of the ticked albums."""
+        out = []
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            c = self.completion[top.data(0, Qt.UserRole)]
+            for k in range(top.childCount()):
+                child = top.child(k)
+                if child.flags() & Qt.ItemIsUserCheckable and child.checkState(0) == Qt.Checked:
+                    out.append((c, c.missing[child.data(0, Qt.UserRole)]))
+        return out
+
+    def _tree_ticked(self, item=None, column=0):
+        if getattr(self, "_filling_tree", False):
+            return
+        if item is not None and column == 0:
+            self._filling_tree = True                    # an artist ticks all of theirs; the albums set the artist
+            top = item.parent() or item
+            kids = [top.child(k) for k in range(top.childCount()) if top.child(k).flags() & Qt.ItemIsUserCheckable]
+            if item.parent() is None:
+                state = item.checkState(0)
+                if state == Qt.PartiallyChecked:
+                    state = Qt.Checked
+                    item.setCheckState(0, state)
+                for k in kids:
+                    k.setCheckState(0, state)
+            elif kids:
+                on = sum(1 for k in kids if k.checkState(0) == Qt.Checked)
+                top.setCheckState(0, Qt.Checked if on == len(kids) else Qt.PartiallyChecked if on else Qt.Unchecked)
+            self._filling_tree = False
+        ticked = self.ticked_missing()
+        n = len(ticked)
+        lookups = sum(1 for _c, m in ticked if not m.get("url"))
+        self.btn_get_missing.setText(f"Download {n} album{'s' if n != 1 else ''}" if n else "Download ticked")
+        self.btn_get_missing.setEnabled(bool(n))
+        if n:
+            self.art_summary.setText(f"{n} ticked, {lookups} Qobuz request{'s' if lookups != 1 else ''}")
+        else:
+            self.art_summary.setText(getattr(self, "_done_text", ""))
+        self.btn_qobuz_check.setEnabled(not prefs.safe_mode() and not self.busy())
+
+    def _current_artist(self):
+        item = self.tree.currentItem() if hasattr(self, "tree") else None
+        if item is None:
+            return None
+        top = item.parent() or item
+        try:
+            return self.completion[top.data(0, Qt.UserRole)]
+        except (IndexError, TypeError):
+            return None
+
+    def _current_changed(self, current, _previous):
+        """Compare lists… and Open artist on the selected artist's row."""
+        top = (current.parent() or current) if current is not None else None
+        old = getattr(self, "_row_widget_item", None)
+        if old is top:
+            return
+        if old is not None:
+            try:
+                w = self.tree.itemWidget(old, 2)
+                if w is not None:
+                    w.hide()                      # deleted later; don't leave it showing until then
+                self.tree.removeItemWidget(old, 2)
+            except RuntimeError:
+                pass
+        self._row_widget_item = top
+        if top is None:
+            return
+        compare = rows.quiet_button("Compare lists…", "See Qobuz's and Wikipedia's studio albums side by side, and "
+                                    "correct the list")
+        compare.clicked.connect(lambda: (self.tree.setCurrentItem(top), self._compare_lists()))
+        open_artist = rows.quiet_button("Open artist", "Show the artist on the Search page")
+        open_artist.clicked.connect(lambda: self.browseArtist.emit(top.text(0)))
+        self.tree.setItemWidget(top, 2, rows.button_row(compare, open_artist))
+
+    def select_artist(self, name):
+        item = getattr(self, "_artist_items", {}).get(name)
+        if item is not None:
+            self.tree.setCurrentItem(item)
+        return item
 
     def _selected_artists(self):
-        rows = sorted({i.row() for i in self.art_table.selectedIndexes()})
-        return [self.completion[self.art_table.item(r, 0).data(Qt.UserRole)] for r in rows]
+        c = self._current_artist()
+        return [c] if c is not None else []
 
-    def _show_missing(self):
-        sel = self._selected_artists()
-        self.btn_compare.setEnabled(len(sel) == 1)
-        if len(sel) != 1:
-            self.missing_table.setRowCount(0)
-            self.missing_title.setText(f"{len(sel)} artists selected." if sel else
-                                       "Select an artist to see the missing albums.")
-            return
-        c = sel[0]
-        self.missing_title.setText(f"<b>{html.escape(c.artist)}</b> — {c.owned} of {c.total} studio albums"
-                                   + (f" (from {studio.LABEL[c.source]})" if c.source == studio.WIKI else "")
-                                   + ("" if c.missing else " · complete ✔"))
-        self.missing_table.setRowCount(len(c.missing))
-        for r, m in enumerate(c.missing):
-            chk = QTableWidgetItem()
-            chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-            chk.setCheckState(Qt.Checked)
-            chk.setData(Qt.UserRole, r)
-            self.missing_table.setItem(r, 0, chk)
-            self.missing_table.setItem(r, 1, _cell(m["title"] + (" [E]" if m.get("explicit") else "")))
-            self.missing_table.setItem(r, 2, _cell(m.get("year", ""), align=Qt.AlignCenter))
-            self.missing_table.setItem(r, 3, _cell(m.get("quality") or "looked up on Qobuz when you download"))
+    def _ticked_artists(self):
+        out = []
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            if top.checkState(0) != Qt.Unchecked:
+                out.append(self.completion[top.data(0, Qt.UserRole)])
+        return out
+
+    def _tree_menu(self, pos):
+        item = self.tree.itemAt(pos)
+        menu = QMenu(self)
+        if item is not None:
+            top = item.parent() or item
+            self.tree.setCurrentItem(top if item.parent() is None else item)
+            menu.addAction("Compare lists…", self._compare_lists)
+            menu.addAction("Open artist", lambda: self.browseArtist.emit(top.text(0)))
+            menu.addSeparator()
+        menu.addAction("Expand all", self.tree.expandAll)
+        menu.addAction("Collapse all", self.tree.collapseAll)
+        menu.exec(self.tree.viewport().mapToGlobal(pos))
 
     def _compare_lists(self, load_qobuz=False):
         sel = self._selected_artists()
@@ -594,7 +875,6 @@ class HealthTab(QWidget):
             return
         c = sel[0]
         choice = studio.Choice.load()
-        self.btn_compare.setEnabled(False)
         self.status(f"Reading {c.artist}'s studio albums from Wikipedia…")
 
         def work():
@@ -608,7 +888,6 @@ class HealthTab(QWidget):
             return qall, choice.albums_for(c.artist, name)
 
         def done(result):
-            self.btn_compare.setEnabled(True)
             qall, found = result
             self.status("")
             if found is None:
@@ -625,7 +904,7 @@ class HealthTab(QWidget):
                 c.owned, c.total, c.missing = studio.counts(rows, studio.WIKI)
                 c.note = found["page"]
                 doctor.save_results(self.issues, self.completion)
-                self._fill_artists()
+                self._fill_tree()
                 self._reselect(c)
             dlg = StudioCompare(self, c.artist, rows, c.source, found["page"], qobuz_loaded=bool(qall or c.qobuz_studio),
                                 can_load=not prefs.safe_mode(), override=choice.override_for(c.artist),
@@ -642,7 +921,7 @@ class HealthTab(QWidget):
                 c.owned, c.total, c.missing = studio.counts(rows, source)
                 c.source, c.note = source, found["page"] if source == studio.WIKI else ""
                 doctor.save_results(self.issues, self.completion)
-                self._fill_artists()
+                self._fill_tree()
                 self._reselect(c)
             dlg.sourceChosen.connect(chosen)
             dlg.downloadRequested.connect(lambda picked: self._queue_missing([(c.artist, {"title": t, "url": u})
@@ -650,12 +929,18 @@ class HealthTab(QWidget):
             dlg.exec()
 
         def fail(msg):
-            self.btn_compare.setEnabled(True)
             self.status(f"Couldn't compare: {msg}", error=True)
         run_async(work, done, fail)
 
     def _export_missing(self):
-        chosen = self._selected_artists() or self._sorted_completion()
+        ticked = self.ticked_missing()
+        if ticked:
+            picked = {}
+            for c, m in ticked:
+                picked.setdefault(id(c), (c, []))[1].append(m)
+            chosen = [studio_copy(c, ms) for c, ms in picked.values()]
+        else:
+            chosen = self._sorted_completion()
         rows = studio.missing_rows(chosen)
         if not rows:
             self.status("Nothing is missing for the artists shown.")
@@ -677,13 +962,12 @@ class HealthTab(QWidget):
                     f"artist{'s' if artists != 1 else ''} to {path}")
 
     def _reselect(self, completion):
-        """Selects an artist's row again after the table was refilled (and shows their missing albums)."""
-        for r in range(self.art_table.rowCount()):
-            item = self.art_table.item(r, 0)
-            if item is not None and self.completion[item.data(Qt.UserRole)] is completion:
-                self.art_table.selectRow(r)
+        """Selects an artist's row again after the list was refilled."""
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            if self.completion[item.data(0, Qt.UserRole)] is completion:
+                self.tree.setCurrentItem(item)
                 break
-        self._show_missing()
 
     def _queue_missing(self, entries):
         """Queue downloads for [(artist, {title, url})]. A missing album found through Wikipedia has no Qobuz
@@ -724,26 +1008,15 @@ class HealthTab(QWidget):
         run_async(work, done, lambda m: self.status(f"Couldn't look the albums up on Qobuz: {m}", error=True))
 
     def _download_ticked_missing(self):
-        sel = self._selected_artists()
-        if len(sel) != 1:
-            return
-        c = sel[0]
-        entries = [(c.artist, c.missing[self.missing_table.item(r, 0).data(Qt.UserRole)])
-                   for r in range(self.missing_table.rowCount())
-                   if self.missing_table.item(r, 0).checkState() == Qt.Checked]
-        self._queue_missing(entries)
-
-    def _download_all_missing(self):
-        sel = self._selected_artists()
-        entries = [(c.artist, m) for c in sel for m in c.missing]
+        entries = [(c.artist, m) for c, m in self.ticked_missing()]
         if not entries:
+            self.status("Tick the albums to download first (the box beside an artist ticks all of theirs).")
             return
         lookups = sum(1 for _a, m in entries if not m.get("url"))
-        extra = (f"\n\n{lookups} of them have no Qobuz link yet: each needs one Qobuz search first (about a second "
-                 "apart)." if lookups else "")
-        if QMessageBox.question(self, "Download missing albums",
-                                f"Queue {len(entries)} missing studio albums from {len(sel)} "
-                                f"artist{'s' if len(sel) != 1 else ''}?{extra}") != QMessageBox.Yes:
+        if lookups > 5 and QMessageBox.question(
+                self, "Download missing albums",
+                f"Queue {len(entries)} albums?\n\n{lookups} of them have no Qobuz link yet: each needs one Qobuz "
+                "search first (about a second apart).") != QMessageBox.Yes:
             return
         self._queue_missing(entries)
 
@@ -783,30 +1056,46 @@ class HealthTab(QWidget):
         self._quiet = quiet
         self._previous = list(self.completion)
         self._partial = None
-        return self._run(ScanWorker(self.session.background(), self.use_mb.isChecked(), studio.Choice.load()),
+        return self._run(ScanWorker(self.session.background(), self.use_musicbrainz(), studio.Choice.load()),
                          "Reading the library from Navidrome…")
 
     def _run(self, worker, label):
         self.worker = worker
         self.worker.progressed.connect(self._progress)
         self.worker.finishedScan.connect(self._finished)
-        self.btn_scan.setEnabled(False)
-        self.btn_qobuz_check.setEnabled(False)
-        self.btn_stop.setVisible(True)
-        self.progress.setVisible(True)
+        self._scanning(True)
         self.progress.setValue(0)
         self.progress.setFormat(label)
-        self.last_scan.setVisible(False)
         self.worker.start()
         return True
 
-    def _qobuz_check(self):
-        """Complete my artists → Check on Qobuz: the Qobuz-based checks for the chosen artists only."""
+    def safe_mode_changed(self):
+        """Check on Qobuz is off in Safe mode."""
+        self._ticks_changed()
+        self._tree_ticked()
+
+    def _scanning(self, on):
+        for b in (self.btn_scan, self.btn_scan_missing):
+            b.setEnabled(not on)
+        self.scanbar.setVisible(on)
+        safe = prefs.safe_mode()
+        self.btn_qobuz_check.setEnabled(not on and not safe)
+        self.btn_qobuz_problems.setEnabled(not on and not safe and bool(self._issue_rows()))
+        self.safe_note.setVisible(safe)
+
+    def _qobuz_check(self, names=None):
+        """Check on Qobuz: the Qobuz-based checks for the chosen artists only (the ticked or selected artists in
+        Missing albums, or the artists of the ticked problems)."""
         if self.busy():
             return
-        sel = self._selected_artists()
+        if names is not None:
+            wanted = {n.casefold() for n in names}
+            sel = [c for c in self.completion if c.artist.casefold() in wanted] or \
+                [doctor.ArtistCompletion(n, 0, 0, [], False) for n in names]
+        else:
+            sel = self._ticked_artists() or self._selected_artists()
         if not sel:
-            QMessageBox.information(self, "Check on Qobuz", "Select the artists to check first.")
+            QMessageBox.information(self, "Check on Qobuz", "Tick or select the artists to check first.")
             return
         if not navidrome.configured():
             QMessageBox.information(self, "Check on Qobuz", "Set up the Navidrome connection in Settings first.")
@@ -836,7 +1125,7 @@ class HealthTab(QWidget):
         self._quiet = False
         self._previous = list(self.completion)
         self._partial = [c.artist for c in sel]
-        self._run(ScanWorker(self.session.background(), self.use_mb.isChecked(), studio.Choice.load(),
+        self._run(ScanWorker(self.session.background(), self.use_musicbrainz(), studio.Choice.load(),
                              use_qobuz=True, only=self._partial), "Asking Qobuz about the chosen artists…")
 
     def _progress(self, n, total, artist):
@@ -854,14 +1143,10 @@ class HealthTab(QWidget):
         note = getattr(self.worker, "note", "")
         quiet, self._quiet = self._quiet, False
         self.worker = None
-        self.btn_scan.setEnabled(True)
-        self.btn_qobuz_check.setEnabled(not prefs.safe_mode())
-        self.btn_stop.setVisible(False)
-        self.progress.setVisible(False)
-        self.last_scan.setVisible(True)
+        self._scanning(False)
         if error:
             self.status(f"Library scan failed: {error}", error=True)
-            self.last_scan.setText(f"Scan failed: {error}")
+            self._set_checked(f"Check failed: {error}")
             self.scanFailed.emit(error, quiet)
             return
         if self._partial is not None:
@@ -921,10 +1206,14 @@ class HealthTab(QWidget):
     def _show_results(self, issues, completion, when, partial=False):
         self.issues = list(issues)
         self.completion = list(completion)
-        stamp = datetime.datetime.fromtimestamp(when).strftime("%d %b %Y %H:%M") if when else "just now"
-        self.last_scan.setText(f"Last scan: {stamp}" + (" (stopped early — partial results)" if partial else ""))
+        now = datetime.datetime.now()
+        at = datetime.datetime.fromtimestamp(when) if when else now
+        stamp = at.strftime("%H:%M") if at.date() == now.date() else f"{at.day} {at.strftime('%b')} {at.strftime('%H:%M')}"
+        artists = sum(1 for c in self.completion if c.total)
+        self._set_checked((f"{artists:,} artist{'s' if artists != 1 else ''}, " if artists else "")
+                          + f"checked {stamp}" + (" (stopped early)" if partial else ""))
         self._fill_issues()
-        self._fill_artists()
+        self._fill_tree()
 
     def busy(self):
         return bool(self.worker and self.worker.isRunning())

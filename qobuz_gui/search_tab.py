@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from . import cache, classify, matching, musicbrainz, prefs, shortcuts, studio, theme
 from .client import run_async
+from .rows import segmented as _segmented
 from .search_common import COVER_TTL, THUMB, WEB_URL, _image, _quality
 from .search_details import DetailsMixin
 from .search_studio import StudioListMixin
@@ -73,30 +74,6 @@ def row_for(item, kind):
         release=f"Playlist · {item.get('tracks_count', '?')} tracks", edition="", explicit="", year="",
         quality="", browse_artist=None, have_title="",
     )
-
-
-def _segmented(choices, on_click):
-    """Two or three buttons side by side, one of them down: [(label, value)] -> (widget, {value: button})."""
-    box = QWidget()
-    box.setObjectName("segmented")
-    box.setAttribute(Qt.WA_StyledBackground, True)
-    lay = QHBoxLayout(box)
-    lay.setContentsMargins(2, 2, 2, 2)
-    lay.setSpacing(2)
-    group = QButtonGroup(box)
-    buttons = {}
-    for label, value in choices:
-        b = QPushButton(label)
-        b.setCheckable(True)
-        b.setProperty("seg", True)
-        b.setAutoDefault(False)
-        b.setCursor(Qt.PointingHandCursor)
-        b.clicked.connect(lambda _c=False, v=value: on_click(v))
-        group.addButton(b)
-        buttons[value] = b
-        lay.addWidget(b)
-    box._group = group
-    return box, buttons
 
 
 class SearchTab(StudioListMixin, DetailsMixin, QWidget):

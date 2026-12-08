@@ -135,6 +135,7 @@ def _drawings():
         "down": _svg(f'<path d="M4 6l4 4 4-4" stroke="{t["text2"]}" stroke-width="1.6"/>'),
         "down-off": _svg(f'<path d="M4 6l4 4 4-4" stroke="{t["line3"]}" stroke-width="1.6"/>'),
         "up": _svg(f'<path d="M4 10l4-4 4 4" stroke="{t["text2"]}" stroke-width="1.6"/>'),
+        "right": _svg(f'<path d="M6 4l4 4-4 4" stroke="{t["text2"]}" stroke-width="1.6"/>'),
         "tick": _svg(f'<path d="M3.5 8.5l3 3 6-7" stroke="{t["bg0"]}" stroke-width="2"/>'),
         "tick-off": _svg(f'<path d="M3.5 8.5l3 3 6-7" stroke="{t["bg1"]}" stroke-width="2"/>'),
         "dash": _svg(f'<path d="M4 8h8" stroke="{t["bg0"]}" stroke-width="2"/>'),
@@ -179,7 +180,7 @@ def _qss(a):
     t = dict(T)
     img = lambda name: f"image: url({a[name]});" if name in a else ""            # noqa: E731
     t.update(down=img("down"), down_off=img("down-off"), up=img("up"), tick=img("tick"), tick_off=img("tick-off"),
-             dash=img("dash"))
+             dash=img("dash"), right=img("right"))
     return """
 QWidget {{ color: {text}; }}
 QMainWindow, QDialog {{ background: {bg0}; }}
@@ -196,6 +197,16 @@ QToolTip {{ background: {bg3}; color: {text}; border: 1px solid {line2}; padding
 #queue {{ border: 0; }}
 #queue QHeaderView::section:first {{ padding-left: 16px; }}
 #miniqueue {{ border: 0; background: {bg1}; }}
+#rows, #history {{ border: 0; }}
+#notebar {{ background: {bg1}; border-bottom: 1px solid {line}; padding: 8px 16px; color: {text}; }}
+#scanbar {{ background: {bg1}; border-bottom: 1px solid {line}; }}
+#planscroll {{ background: {bg2}; border: 1px solid {line2}; border-radius: 6px; }}
+#planlist {{ background: {bg2}; }}
+QFrame#planentry {{ border: 0; border-bottom: 1px solid {line}; }}
+QFrame#planentry[last="true"] {{ border-bottom: 0; }}
+QTreeView::branch {{ background: transparent; }}
+QTreeView::branch:has-children:closed {{ {right} }}
+QTreeView::branch:has-children:open {{ {down} }}
 QLabel[muted="true"] {{ color: {text3}; }}
 #subbar {{ background: {bg0}; border-bottom: 1px solid {line}; }}
 #foot {{ background: {bg0}; border-top: 1px solid {line}; }}
