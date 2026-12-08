@@ -105,7 +105,7 @@ class DiscoverTab(QWidget):
                                      "(a few requests, only when you press it)")
         self.btn_dismiss = QPushButton("Dismiss / restore")
         self.btn_dismiss.setToolTip("Hide an artist you don't want to see again (Show dismissed brings them back)")
-        self.hint = QLabel("This tab only talks to your Navidrome server. Qobuz is contacted only by the two "
+        self.hint = QLabel("Discover only talks to your Navidrome server. Qobuz is contacted only by the two "
                            "buttons on the right.")
         self.hint.setEnabled(False)
         self.hint.setWordWrap(True)

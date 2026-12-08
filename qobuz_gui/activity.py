@@ -76,6 +76,7 @@ class ActivityPanel(QWidget):
         # Log
         self.log = QTextEdit()
         self.log.setReadOnly(True)
+        self.log.setObjectName("log")
         self.log.document().setMaximumBlockCount(6000)
         mono = QFontDatabase.systemFont(QFontDatabase.FixedFont)
         self.log.setFont(mono)

@@ -1,6 +1,6 @@
 """Library report: measures the library against the rules, using Navidrome as the source of truth.
 
-Run it from the app (Library health → Library report) or from a terminal:
+Run it from the app (Library → Problems → Library report) or from a terminal:
 
     qobuz-dl-gui --report [OUTPUT_FOLDER]
 
@@ -304,7 +304,7 @@ def _write_markdown(out_dir, n):
         "(see unmatched.csv — some may be matching mistakes).",
         "",
         "How it's measured: every album in Navidrome is owned by definition. For each one, the app finds the same "
-        "album in the artist's Qobuz discography and asks the same question the Search tab asks: is this Qobuz "
+        "album in the artist's Qobuz discography and asks the same question Search asks: is this Qobuz "
         "album in the library? Misses are listed in not_recognised.csv.",
         "",
         "## Rules",

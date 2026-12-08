@@ -1,4 +1,4 @@
-"""The in-app updater (Library tools → Update this app from GitHub), run for real against a fake download in a
+"""The in-app updater (Settings → Tools → Update this app from GitHub), run for real against a fake download in a
 throwaway install folder. It runs in a separate Python so the copy under test is the one being replaced."""
 import os
 import shutil

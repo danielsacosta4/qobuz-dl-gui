@@ -191,7 +191,16 @@ class SettingsTab(QWidget):
         # App behaviour (stored by the GUI, not in config.ini)
         self.app_explicit = QCheckBox("Prefer explicit releases (hide clean versions that have an explicit twin)")
         self.app_tray = QCheckBox("Keep downloading in the system tray when the window is closed")
+        self.app_theme = QComboBox()
+        self.app_theme.addItem("Light or dark, following your system", "system")
+        self.app_theme.addItem("Light", "light")
+        self.app_theme.addItem("Dark", "dark")
+        theme_row = QHBoxLayout()
+        theme_row.addWidget(QLabel("Theme"))
+        theme_row.addWidget(self.app_theme)
+        theme_row.addStretch(1)
         app_lay = QVBoxLayout()
+        app_lay.addLayout(theme_row)
         app_lay.addWidget(self.app_explicit)
         app_lay.addWidget(self.app_tray)
         app_box = QGroupBox("App")
@@ -204,7 +213,7 @@ class SettingsTab(QWidget):
         self.wiki_lang = QComboBox()
         for code, label in wikipedia.LANGUAGES:
             self.wiki_lang.addItem(label, code)
-        studio_help = QLabel("Decides what counts as a studio album in Complete my artists, in Search (the “N of M "
+        studio_help = QLabel("Decides what counts as a studio album in Missing albums, in Search (the “N of M "
                              "studio albums” count and the Studio album filter) and for Discover's latest album. "
                              "You can override it for one artist with the Compare button in either tab. "
                              "Wikipedia lists have no downloads of their own: an album Qobuz doesn't have is shown "
@@ -226,8 +235,8 @@ class SettingsTab(QWidget):
         qb_help = QLabel(
             "<b>When does this app contact Qobuz?</b> Only when you act: searching, opening an artist, selecting "
             "an album, downloading, “Download latest album” in Discover, Download on a missing album, and Load "
-            "Qobuz data in Compare. Scans, Discover, Complete my artists and the background check never do.<br>"
-            "The setting above is the only exception: Library health → Check on Qobuz asks about artists you "
+            "Qobuz data in Compare. Scans, Discover, Missing albums and the background check never do.<br>"
+            "The setting above is the only exception: Library → Missing albums → Check on Qobuz asks about artists you "
             "choose, up to this many requests per day (0 switches it off). If Qobuz says the account is blocked or "
             "rate-limited, the app stops every Qobuz request until you press “I've been unblocked”.")
         qb_help.setWordWrap(True)
@@ -236,7 +245,7 @@ class SettingsTab(QWidget):
         self.safe_mode = QCheckBox("Safe mode (recommended, especially after a Qobuz block)")
         self.safe_mode.setToolTip(
             "Keeps Qobuz traffic to the bare minimum:\n"
-            "• the Discover tab is hidden\n"
+            "• Discover is hidden\n"
             "• Check on Qobuz and Load Qobuz data are off\n"
             "• requests are spaced 3 seconds apart (1 second otherwise)\n"
             "• album details load only when you press the button\n"
@@ -256,7 +265,7 @@ class SettingsTab(QWidget):
             self.auto_hours.addItem(label, hours)
         self.auto_send = QCheckBox("Send finished downloads to the library by themselves")
         self.auto_send.setToolTip("Only albums that are new to the library: anything that would replace, merge "
-                                  "with or sit next to another copy waits for you in the Library tab. Same "
+                                  "with or sit next to another copy waits for you in Library → Ready to send. Same "
                                   "checksums and History (Undo) as sending by hand, without the preview.")
         self.auto_location = QCheckBox("Move artist folders to the right letter (R4)")
         self.auto_location.setToolTip("Refuses when a folder with that name is already at the right letter.")
@@ -367,6 +376,7 @@ class SettingsTab(QWidget):
             self.tags[key].setChecked(not config.get_bool(cfg, key, False))
         self.app_explicit.setChecked(prefs.get_bool(prefs.PREFER_EXPLICIT, True))
         self.app_tray.setChecked(prefs.get_bool(prefs.MINIMIZE_TO_TRAY, True))
+        self.app_theme.setCurrentIndex(max(0, self.app_theme.findData(prefs.get_str(theme.PREF, "system"))))
         nd = navidrome.settings()
         self.nd_url.setText(nd["url"])
         self.nd_user.setText(nd["user"])
@@ -435,6 +445,7 @@ class SettingsTab(QWidget):
 
         prefs.set_value(prefs.PREFER_EXPLICIT, self.app_explicit.isChecked())
         prefs.set_value(prefs.MINIMIZE_TO_TRAY, self.app_tray.isChecked())
+        prefs.set_value(theme.PREF, self.app_theme.currentData())
         prefs.set_value(prefs.NAVIDROME_URL, self.nd_url.text().strip().rstrip("/"))
         prefs.set_value(prefs.NAVIDROME_USER, self.nd_user.text().strip())
         prefs.set_value(prefs.NAVIDROME_RESCAN, self.nd_rescan.isChecked())
