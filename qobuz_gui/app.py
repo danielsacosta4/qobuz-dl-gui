@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
     QApplication, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter, QSystemTrayIcon, QTabWidget,
+    QVBoxLayout, QWidget,
 )
 
 from . import automation, cache, config, doctor, prefs, qobuz_guard, shortcuts, theme
@@ -22,6 +23,7 @@ from .health_tab import HealthTab
 from .library_tab import LibraryTab, library_folder
 from .search_tab import SearchTab
 from .settings_tab import SettingsTab
+from .shell import PLACES, Strip, TopBar, place_of
 from .setup_dialog import SetupDialog
 from .tools_tab import SyncTab, ToolsTab
 
@@ -44,6 +46,9 @@ class MainWindow(QMainWindow):
         self.auto_label = QLabel()
         self.auto_label.setEnabled(False)
         self.statusBar().addPermanentWidget(self.auto_label)
+        self.dl_label = QLabel()                       # what is downloading, wherever you are in the app
+        self.statusBar().addPermanentWidget(self.dl_label)
+        self.statusBar().setSizeGripEnabled(False)
         self.qobuz_label = QLabel()
         self.qobuz_label.setTextFormat(Qt.RichText)
         self.btn_resume = QPushButton("I've been unblocked")
@@ -80,13 +85,38 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.discover, "Discover")
         self.tabs.addTab(self.settings, "Settings")
 
+        # The eight screens stay pages of one stack; the bar at the top and the strip under it choose among them.
+        self.tabs.tabBar().hide()
+        self.health.tabs.tabBar().hide()
+        self.pages = {"search": (self.search, None), "discover": (self.discover, None),
+                      "download": (self.download, None), "sync": (self.sync, None),
+                      "library": (self.library, None), "missing": (self.health, 1), "problems": (self.health, 0),
+                      "settings": (self.settings, None), "tools": (self.tools, None)}
+        self._last_page = {}
+        self.topbar = TopBar()
+        self.strip = Strip()
+        self.search.query.setPlaceholderText("Search for an artist, or paste a Qobuz link")
+        self.topbar.adopt_search(self.search.query)
+        self.search.link_handler = lambda links: self.queue_links(links, "from the search box")
+
         self.activity = ActivityPanel(self.runner)
+        self.activity.layout().setContentsMargins(9, 0, 9, 9)
         self.split = QSplitter(Qt.Vertical)
         self.split.addWidget(self.tabs)
         self.split.addWidget(self.activity)
         self.split.setStretchFactor(0, 3)
         self.split.setStretchFactor(1, 2)
-        self.setCentralWidget(self.split)
+        frame = QWidget()
+        box = QVBoxLayout(frame)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(self.topbar)
+        box.addWidget(self.strip)
+        box.addWidget(self.split, 1)
+        self.setCentralWidget(frame)
+        for button in (self.search.btn_queue, self.download.btn_go, self.library.btn_send, self.health.btn_fix,
+                       self.health.btn_get_missing, self.settings.btn_save):
+            theme.primary(button)
 
         self._setup_tray()
         shortcuts.install(self)
@@ -123,6 +153,16 @@ class MainWindow(QMainWindow):
         self.discover.browseArtist.connect(self._browse_artist)
         self.settings.runAutomationNow.connect(lambda: self.run_automation(manual=True))
         self.tabs.currentChanged.connect(self._tab_changed)
+        self.health.tabs.currentChanged.connect(lambda _i: self._sync_shell())
+        self.topbar.placeChosen.connect(self.go_place)
+        self.strip.pageChosen.connect(self.go_page)
+        self.runner.jobAdded.connect(lambda _j: self._downloads_changed())
+        self.runner.queueChanged.connect(self._downloads_changed)
+        self.runner.progress.connect(self._download_progress)
+        self.runner.progressIdle.connect(self._downloads_changed)
+        self.runner.prompt.connect(self._qobuz_dl_asks)
+        self._sync_shell()
+        self.search.query.setFocus()
 
         store = prefs.store()
         geometry = store.value("geometry")
@@ -146,12 +186,12 @@ class MainWindow(QMainWindow):
         self.tools.check_gui_updates(on_newer=self._gui_update_available)
 
     def _update_available(self, info):
-        self.show_status(f"qobuz-dl {info['latest']} is available on GitHub — update it from Library tools.")
+        self.show_status(f"qobuz-dl {info['latest']} is available on GitHub — update it from Settings → Tools.")
         self.notify("qobuz-dl update available",
                     f"Version {info['latest']} is on GitHub (you have {info.get('installed', '?')}).")
 
     def _gui_update_available(self, info):
-        self.show_status(f"Qobuz-DL GUI {info['latest']} is available — update it from Library tools.")
+        self.show_status(f"Qobuz-DL GUI {info['latest']} is available — update it from Settings → Tools.")
         self.notify("Qobuz-DL GUI update available", f"Version {info['latest']} is on GitHub.")
 
     # ---- tray and notifications ---------------------------------------------
@@ -237,13 +277,12 @@ class MainWindow(QMainWindow):
             self.qobuz_label.setText(f"<span style='color:{theme.ERROR}'><b>Qobuz paused</b></span>")
             self.qobuz_label.setToolTip(message)
         elif prefs.safe_mode():
-            self.qobuz_label.setText(f"<span style='color:{theme.MUTED}'>Safe mode</span>")
-            self.qobuz_label.setToolTip("Safe mode is on: no Discover, no background Qobuz requests, requests spaced "
-                                        "3 seconds apart, album details on request, slower downloads. "
-                                        "Switch it off in Settings → Qobuz contact.")
-        else:
-            self.qobuz_label.setText("")
+            self.qobuz_label.setText("")              # the usual state: nothing to say
             self.qobuz_label.setToolTip("")
+        else:
+            self.qobuz_label.setText(f"<span style='color:{theme.WARN}'>Safe mode off</span>")
+            self.qobuz_label.setToolTip("Safe mode is off: Discover, background Qobuz requests and faster downloads "
+                                        "are allowed. Switch it back on in Settings → Qobuz contact.")
         self.btn_resume.setVisible(bool(message) and qobuz_guard.guard.permanent())
 
     def _qobuz_blocked(self, text):
@@ -264,19 +303,75 @@ class MainWindow(QMainWindow):
         """Safe mode: slower Qobuz requests, no background Qobuz requests, and no Discover tab."""
         safe = prefs.safe_mode()
         qobuz_guard.guard.configure(budget=prefs.qobuz_budget(), gap=prefs.SAFE_GAP if safe else qobuz_guard.GAP)
-        self.tabs.setTabVisible(self.tabs.indexOf(self.discover), not safe)
         if self.tabs.currentWidget() is self.discover and safe:
-            self.tabs.setCurrentWidget(self.search)
+            self.tabs.setCurrentWidget(self.search)         # before hiding it, or Qt picks a neighbour
+        self.tabs.setTabVisible(self.tabs.indexOf(self.discover), not safe)
         self._refresh_qobuz_banner()
+        if hasattr(self, "strip"):
+            self._sync_shell()
 
     def _settings_saved(self):
+        theme.init(QApplication.instance())
+        self.topbar.restyle()
         self._apply_safe_mode()
         for tab in (self.download, self.sync, self.tools, self.library):
             tab.reload_settings()
         self.search.prefer_explicit.setChecked(prefs.get_bool(prefs.PREFER_EXPLICIT, True))
         self.rebuild_index()
 
+    # ---- the places (Find, Downloads, Library, Settings) and their pages ------
+    def current_page(self):
+        widget = self.tabs.currentWidget()
+        if widget is self.health:
+            return "missing" if self.health.tabs.currentIndex() == 1 else "problems"
+        return next((key for key, (w, _i) in self.pages.items() if w is widget), "search")
+
+    def _available(self, key):
+        widget = self.pages[key][0]
+        return self.tabs.isTabVisible(self.tabs.indexOf(widget))
+
+    def go_page(self, key):
+        widget, inner = self.pages[key]
+        if inner is not None:
+            self.health.tabs.setCurrentIndex(inner)
+        self.tabs.setCurrentWidget(widget)
+        self._sync_shell()
+
+    def go_place(self, pid):
+        pages = [k for _l, k in next(p for p in PLACES if p[0] == pid)[2] if self._available(k)]
+        last = self._last_page.get(pid)
+        self.go_page(last if last in pages else pages[0])
+
+    def _sync_shell(self):
+        key = self.current_page()
+        pid = place_of(key)
+        self._last_page[pid] = key
+        self.topbar.set_place(pid)
+        pages = [(label, k) for label, k in next(p for p in PLACES if p[0] == pid)[2] if self._available(k)]
+        self.strip.set_pages(pages, key)
+        self.activity.setVisible(pid == "downloads")        # the queue and the log live in Downloads
+
+    def _downloads_changed(self):
+        waiting = len(self.runner.pending())
+        self.topbar.set_downloads(waiting + (1 if self.runner.busy() else 0))
+        if not self.runner.busy():
+            self.dl_label.setText(f"{waiting} waiting, paused" if waiting and self.runner.paused else "")
+
+    def _download_progress(self, percent, _label):
+        job = self.runner.current
+        if job is None:
+            return
+        waiting = len(self.runner.pending())
+        title = job.title if len(job.title) <= 48 else job.title[:47] + "…"
+        self.dl_label.setText(f"Downloading {title} {percent}%" + (f", {waiting} waiting" if waiting else ""))
+
+    def _qobuz_dl_asks(self, _job, _text):
+        if place_of(self.current_page()) != "downloads":
+            self.go_page("download")
+        self.show_status("qobuz-dl is asking a question. Answer it under the log.")
+
     def _tab_changed(self, index):
+        self._sync_shell()
         widget = self.tabs.widget(index)
         if widget is self.library and not self.library.busy():
             self.library.refresh()
@@ -304,6 +399,7 @@ class MainWindow(QMainWindow):
             else:
                 self.show_status("The qobuz-dl update failed — see the log.", error=True)
             return
+        self._downloads_changed()
         if job.status == "failed":
             self.show_status(f"Failed: {job.title} — see the log.", error=True)
             self.notify("Download failed", job.title, error=True)
@@ -427,7 +523,7 @@ class MainWindow(QMainWindow):
         if failed:
             text += f", {failed} failed"
         if left:
-            text += f"; {left} need{'s' if left == 1 else ''} a decision in the Library tab"
+            text += f"; {left} need{'s' if left == 1 else ''} a decision in Library → Ready to send"
         self.show_status(text + ".", error=bool(failed))
         self.notify("Sent to library", text + ".", error=bool(failed))
 

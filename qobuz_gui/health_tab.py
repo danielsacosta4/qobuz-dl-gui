@@ -172,11 +172,11 @@ class HealthTab(QWidget):
         bar.addWidget(self.progress, 1)
         bar.addWidget(self.last_scan, 1)
         note = QLabel("The scan reads your library from Navidrome and checks your folders: duplicates, wrong letter, "
-                      "split albums, missing covers. Complete my artists compares your albums with Wikipedia's "
+                      "split albums, missing covers. Missing albums compares your albums with Wikipedia's "
                       "studio-album lists (one request a second, and answers are kept for 30 days, so the first "
                       "scan of a big library is slow and later ones are quick). It does not contact Qobuz. The "
                       "checks that need Qobuz's catalogue (Hi-Res or explicit version available, missing tracks, "
-                      "covers to download) run only for artists you choose, in Complete my artists → Check on Qobuz.")
+                      "covers to download) run only for artists you choose, in Missing albums → Check on Qobuz.")
         note.setWordWrap(True)
         note.setEnabled(False)
 
@@ -373,7 +373,7 @@ class HealthTab(QWidget):
         lines = []
         if downloads:
             lines.append(f"• Queue {len(downloads)} download{'s' if len(downloads) != 1 else ''}. When they finish, "
-                         "send them from the Library tab, which will offer to replace the old copies.")
+                         "send them from Library → Ready to send, which will offer to replace the old copies.")
         if covers:
             lines.append(f"• Save cover.jpg from Qobuz into {len(covers)} album folder{'s' if len(covers) != 1 else ''}.")
         if splits:
@@ -381,7 +381,7 @@ class HealthTab(QWidget):
                          "so Navidrome shows each as one album. This changes the files' tags.")
         if bins:
             lines.append(f"• Move {len(bins)} album{'s' if len(bins) != 1 else ''} to the hidden replaced bin "
-                         "(nothing is deleted until you empty it in the Library tab).")
+                         "(nothing is deleted until you empty it in Library → Ready to send).")
         if dupes:
             lines.append(f"• For {len(dupes)} album{'s' if len(dupes) != 1 else ''} in the library more than once, "
                          "keep the best copy and move the others to the hidden replaced bin.")

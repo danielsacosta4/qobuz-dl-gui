@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import cache, classify, matching, musicbrainz, prefs, studio, theme
+from . import cache, classify, matching, musicbrainz, prefs, shortcuts, studio, theme
 from .client import run_async
 from .search_common import COVER_TTL, THUMB, WEB_URL, _image, _quality
 from .search_details import DetailsMixin
@@ -90,6 +90,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self._hidden_sets = None      # (release ids, labels), read once from prefs
         self._completion_cache = (None, (0, 0))
         self._details_html = ""
+        self.link_handler = None      # set by the window: what to do with Qobuz links typed into the search field
 
         # --- search bar
         self.query = QLineEdit()
@@ -106,11 +107,12 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.btn_favs = QPushButton("My favourites")
         self.btn_favs.setToolTip("Show your Qobuz favourites of the selected type")
         bar = QHBoxLayout()
-        bar.addWidget(self.query, 1)
+        bar.addWidget(self.query, 4)
         bar.addWidget(self.kind)
         bar.addWidget(self.limit)
         bar.addWidget(self.btn_search)
         bar.addWidget(self.btn_favs)
+        bar.addStretch(1)
 
         # --- heading + filters
         self.btn_back = QPushButton("← Back")
@@ -176,6 +178,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(THUMB + 8)
         self.table.setSortingEnabled(True)
+        self.table.setWordWrap(False)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(C_ICON, QHeaderView.Fixed)
@@ -275,6 +278,11 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
 
     def search(self):
         q = self.query.text().strip()
+        links = shortcuts.links_in(q)
+        if links and self.link_handler is not None:        # a pasted Qobuz link is a download, not a search
+            self.link_handler(links)
+            self.query.clear()
+            return
         if len(q) < 2:
             self.status("Type at least two characters to search.")
             return

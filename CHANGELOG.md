@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.12.0 — beta (2026-12-08)
+
+The first part of the new look. Nothing about what the app does has changed; what you see and where things
+are has.
+
+- **A bar at the top instead of eight tabs.** The search field is always there, with **Find**, **Downloads**,
+  **Library** and the Settings button beside it. Each place has its pages on a strip underneath:
+  - Find: Search, and Discover when Safe mode is off.
+  - Downloads: Downloads (links, options, the queue and the log) and Playlist sync.
+  - Library: Ready to send, Missing albums (was Complete my artists) and Problems (was Library doctor).
+  - Settings: Settings and Tools (was Library tools).
+- **A Qobuz link typed or pasted into the search field is queued as a download** instead of searched for.
+- **Light and dark theme** in the app's own colours, following your desktop, or fixed in Settings → App → Theme.
+  One amber button per screen marks the main action.
+- **Downloads are visible from anywhere**: the count sits beside "Downloads" in the bar and the status bar says
+  what is downloading. The queue and the log are on the Downloads page. If qobuz-dl asks a question, the app
+  takes you there.
+- The status bar only speaks up about what is out of the ordinary: it says "Safe mode off" rather than
+  "Safe mode".
+- Keyboard: **Ctrl+1 … Ctrl+4** go to Find, Downloads, Library and Settings (was Ctrl+1 … Ctrl+8 for the tabs).
+- Fixed: switching Safe mode on while looking at Discover left you on Settings instead of Search.
+- None of this adds Qobuz requests. 111 automatic tests.
+
 ## 0.11.0 — beta (2026-11-26)
 
 - **Correct a studio-album list yourself.** In Compare (Library health → Complete my artists, and Search) you can
