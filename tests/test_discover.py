@@ -116,3 +116,86 @@ def test_the_package_has_no_unusual_qobuz_calls():
             text = open(os.path.join(root, name), encoding="utf-8").read()
             for word in banned:
                 assert word not in text, f"{word} found in {name}"
+
+
+# ---- Deezer, artists like one artist, and the library folder ------------------------------------------------------
+def related_from(table, fail=()):
+    asked = []
+
+    def related(name):
+        asked.append(name)
+        if name in fail:
+            raise RuntimeError("HTTP 503")
+        return [art(f"dz{n}", n, image=f"https://e-cdns-images.dzcdn.net/{n}.jpg", fans=10) for n in table.get(name, [])]
+    related.asked = asked
+    return related
+
+
+def test_combine_keeps_the_first_and_fills_in_pictures():
+    got = discover.combine([art("s1", "Tricky", image="")], [art("dz1", "tricky", image="pic"), art("dz2", "Lamb")])
+    assert [(a["id"], a["name"], a.get("image", "")) for a in got] == [("s1", "Tricky", "pic"), ("dz2", "Lamb", "")]
+
+
+def test_both_sources_merge_and_deezer_fills_in_when_navidrome_has_no_lastfm():
+    nd = FakeNavidrome({})
+    related = related_from({"Radiohead": ["Thom Yorke", "Portishead"], "ABBA": ["Roxette", "Portishead"]})
+    rows, note = discover.find_suggestions(nd, gap=0, source=discover.BOTH, related=related)
+    assert [r["name"] for r in rows][:1] == ["Portishead"] and rows[0]["because"] == ["Radiohead", "ABBA"]
+    assert rows[0]["fans"] == 10 and rows[0]["image"].startswith("https://")
+    assert "Last.fm" in note and "Deezer" in note
+    assert "Neil Young" in related.asked                                     # a joined name still gets asked
+
+
+def test_navidrome_only_never_asks_deezer_and_deezer_only_never_asks_navidrome():
+    related = related_from({"Radiohead": ["Thom Yorke"]})
+    nd = FakeNavidrome({"n1": similar_to("Roxette")})
+    rows, _ = discover.find_suggestions(nd, gap=0, source=discover.NAVIDROME, related=related)
+    assert [r["name"] for r in rows] == ["Roxette"] and related.asked == []
+    nd = FakeNavidrome({"n1": similar_to("Roxette")})
+    rows, _ = discover.find_suggestions(nd, gap=0, source=discover.DEEZER, related=related)
+    assert [r["name"] for r in rows] == ["Thom Yorke"] and nd.asked == []
+
+
+def test_deezer_down_says_so():
+    names = ["Radiohead", "ABBA", "Neil Young", "Crazy Horse"]
+    related = related_from({}, fail=names)
+    with pytest.raises(discover.DiscoverError) as e:
+        discover.find_suggestions(FakeNavidrome({}), gap=0, source=discover.BOTH, related=related)
+    assert "Couldn't reach Deezer" in str(e.value) and "Last.fm" in str(e.value)
+    related = related_from({"ABBA": ["Roxette"]}, fail=["Radiohead"])
+    rows, note = discover.find_suggestions(FakeNavidrome({}), gap=0, source=discover.DEEZER, related=related)
+    assert [r["name"] for r in rows] == ["Roxette"] and "Deezer didn't answer for 1" in note
+
+
+def test_without_navidrome_the_library_folder_and_deezer_are_used(tmp_path):
+    for artist, albums in (("P/Portishead", ["Dummy", "Third"]), ("A/Air", ["Moon Safari"]), (".hidden", ["x"]),
+                           ("#/!!!", ["Thr!!!er"]), ("_trash/Gone", ["x"])):
+        for a in albums:
+            (tmp_path / artist / a).mkdir(parents=True)
+    names, counts = discover.folder_artists(str(tmp_path))
+    assert names == {"portishead": "Portishead", "air": "Air"} and counts["portishead"] == 2   # "!!!" has no letters
+    (tmp_path / "Flat Artist" / "Album").mkdir(parents=True)
+    assert "flat artist" in discover.folder_artists(str(tmp_path))[0]
+    related = related_from({"Portishead": ["Massive Attack", "Air"], "Air": ["Phoenix"]})
+    rows, _ = discover.find_suggestions(None, gap=0, source=discover.NAVIDROME, folder=str(tmp_path), related=related)
+    assert {r["name"] for r in rows} == {"Massive Attack", "Phoenix"}
+    assert related.asked == ["Portishead", "Air", "Flat Artist"]          # the artist with more albums first
+    with pytest.raises(discover.DiscoverError):
+        discover.find_suggestions(None, gap=0)
+
+
+def test_like_lists_any_artist_without_the_ones_you_have():
+    related = related_from({"Portishead": ["Massive Attack", "Portishead", "Tricky", "Lamb", "Various Artists"]})
+    rows, note = discover.like("Portishead", None, discover.BOTH, ({"tricky"}, {}), {"lamb"}, related=related)
+    assert [r["name"] for r in rows] == ["Massive Attack", "Lamb"]
+    assert rows[0]["score"] > rows[1]["score"] and rows[1]["dismissed"] is True
+    assert rows[0]["because"] == ["Portishead"] and "1 you already have is left out" in note
+
+
+def test_like_uses_navidrome_for_an_artist_you_have():
+    nd = FakeNavidrome({"n3": similar_to("Thom Yorke")})
+    related = related_from({"Radiohead": ["Atoms for Peace", "Thom Yorke"]})
+    rows, _ = discover.like("Radiohead", nd, discover.BOTH, ({"radiohead"}, {"radiohead": "n3"}), related=related)
+    assert [r["name"] for r in rows] == ["Thom Yorke", "Atoms for Peace"] and nd.asked == ["n3"]
+    rows, note = discover.like("Someone New", FakeNavidrome({}), discover.NAVIDROME, (set(), {}), related=related)
+    assert rows == [] and "isn't in your Navidrome library" in note

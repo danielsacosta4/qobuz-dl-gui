@@ -2,7 +2,7 @@
 
 import html
 
-from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QActionGroup, QBrush, QColor, QDesktopServices, QIcon, QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import (
@@ -77,6 +77,8 @@ def row_for(item, kind):
 
 
 class SearchTab(StudioListMixin, DetailsMixin, QWidget):
+    showSimilar = Signal(str)                    # artist name: list artists like them on Discover
+
     def __init__(self, session, download_tab, status, index_provider, parent=None):
         super().__init__(parent)
         self.session = session
@@ -161,6 +163,11 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.heading = QLabel("")
         self.heading.setTextFormat(Qt.RichText)
         self.heading.setWordWrap(True)
+        self.btn_similar = QPushButton("Similar artists")
+        self.btn_similar.setToolTip("Artists like this one that you don't have yet (from Navidrome and Deezer; "
+                                    "Qobuz isn't asked)")
+        self.btn_similar.setAutoDefault(False)
+        self.btn_similar.setVisible(False)
         self.btn_discog = QPushButton("Download discography")
         self.btn_discog.setToolTip("Queue every release shown below (the type filters and explicit preference apply)")
         self.btn_discog.setVisible(False)
@@ -174,6 +181,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         title_row = QHBoxLayout()
         title_row.setSpacing(8)
         title_row.addWidget(self.heading, 1)
+        title_row.addWidget(self.btn_similar, 0, Qt.AlignBottom)
         title_row.addWidget(self.btn_discog, 0, Qt.AlignBottom)
         title_row.addWidget(self.btn_queue, 0, Qt.AlignBottom)
 
@@ -421,6 +429,8 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.studio_box.activated.connect(self._studio_chosen)
         self.btn_close_details.clicked.connect(self._close_details)
         self.btn_compare.clicked.connect(self._compare)
+        self.btn_similar.clicked.connect(lambda: self.current and self.current[3] and
+                                         self.showSimilar.emit(self.current[3]))
         self.btn_detail_dl.clicked.connect(self._download_detail_album)
         self.btn_detail_load.clicked.connect(self._load_details_now)
         self.table.cellDoubleClicked.connect(self._double_clicked)
@@ -641,6 +651,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.btn_back.setVisible(bool(self.history))
         self.crumb.setText(html.escape(self.history[-1][2]) if self.history else "")
         self.btn_discog.setVisible(artist is not None)
+        self.btn_similar.setVisible(artist is not None)
         self._kind_shown = kind
         self.head.show()
         self._choice = studio.Choice.load()

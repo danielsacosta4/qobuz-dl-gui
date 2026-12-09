@@ -1,5 +1,5 @@
 """Window-level tests: the real MainWindow, headless (QT_QPA_PLATFORM=offscreen), with Qobuz, Navidrome,
-Wikipedia, MusicBrainz and the update checks replaced by fakes. Nothing here touches the network."""
+Wikipedia, MusicBrainz, Deezer and the update checks replaced by fakes. Nothing here touches the network."""
 import os
 import time
 
@@ -10,7 +10,8 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QEventLoop             # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
-from qobuz_gui import cache, config, musicbrainz, navidrome, prefs, qobuz_guard, theme, updates, wikipedia  # noqa: E402
+from qobuz_gui import (cache, config, deezer, musicbrainz, navidrome, prefs, qobuz_guard, theme, updates,  # noqa: E402
+                       wikipedia)
 
 
 @pytest.fixture(scope="session")
@@ -124,6 +125,8 @@ def env(qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(musicbrainz.ArtistCheck, "prepare", lambda self, items, **k: self)
     monkeypatch.setattr(wikipedia, "studio_albums", lambda artist, lang="en", refresh=False: None)
     monkeypatch.setattr(navidrome, "configured", lambda: False)
+    monkeypatch.setattr(deezer, "related", lambda name, limit=25: [])
+    monkeypatch.setattr(deezer, "picture", lambda url: None)
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: QMessageBox.Ok))
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.Ok))

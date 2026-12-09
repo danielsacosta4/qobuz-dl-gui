@@ -78,6 +78,7 @@ def get_int(key, default=0):
         return default
 
 # Discover (0.9.7)
+DISCOVER_SOURCE = "discover_source"            # where related artists come from: "both", "navidrome", "deezer"
 DISCOVER_DISMISSED = "discover_dismissed"      # norm artist names you said no to
 
 # Studio albums: Qobuz or Wikipedia (0.9.8)

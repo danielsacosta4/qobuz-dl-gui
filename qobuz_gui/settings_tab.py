@@ -306,6 +306,12 @@ class SettingsTab(QWidget):
         self.library_dir.setToolTip("The music folder Navidrome reads. Albums are sent here as Letter / Artist / "
                                     "Album, using the album artist tag; an artist folder that already exists is "
                                     "reused, whatever its capitalisation.")
+        self.discover_source = QComboBox()
+        self.discover_source.addItem("Navidrome and Deezer", "both")
+        self.discover_source.addItem("Navidrome only (needs Last.fm on the server)", "navidrome")
+        self.discover_source.addItem("Deezer only", "deezer")
+        self.discover_source.setToolTip("Where Discover gets artists related to yours. Deezer needs no account or "
+                                        "key; it is sent the artist names you look up. Qobuz is never asked.")
         self.btn_nd_test = QPushButton("Test connection")
         self.nd_state = QLabel("")
         self.nd_state.setWordWrap(True)
@@ -323,6 +329,7 @@ class SettingsTab(QWidget):
         nd.addRow("Username", self.nd_user)
         nd.addRow("Password", self.nd_password)
         nd.addRow("", self.nd_rescan)
+        nd.addRow("Related artists from", self.discover_source)
         nd.addRow("", nd_buttons)
         nd.addRow("", nd_help)
         nd_box = QGroupBox("Navidrome")
@@ -394,6 +401,8 @@ class SettingsTab(QWidget):
         self._loaded_nd_password = navidrome.load_password()
         self.nd_password.setText(self._loaded_nd_password)
         self.nd_rescan.setChecked(prefs.get_bool(prefs.NAVIDROME_RESCAN, True))
+        self.discover_source.setCurrentIndex(max(0, self.discover_source.findData(
+            prefs.get_str(prefs.DISCOVER_SOURCE, "both"))))
         self.studio_default.setCurrentIndex(max(0, self.studio_default.findData(
             prefs.get_str(prefs.STUDIO_DEFAULT, "qobuz"))))
         self.wiki_lang.setCurrentIndex(max(0, self.wiki_lang.findData(prefs.get_str(prefs.WIKI_LANG, "en"))))
@@ -461,6 +470,7 @@ class SettingsTab(QWidget):
         prefs.set_value(prefs.NAVIDROME_URL, self.nd_url.text().strip().rstrip("/"))
         prefs.set_value(prefs.NAVIDROME_USER, self.nd_user.text().strip())
         prefs.set_value(prefs.NAVIDROME_RESCAN, self.nd_rescan.isChecked())
+        prefs.set_value(prefs.DISCOVER_SOURCE, self.discover_source.currentData())
         prefs.set_value(prefs.LIBRARY_DIR, self.library_dir.text().strip())
         self._save_automation()
         prefs.set_value(prefs.QOBUZ_BUDGET, self.qobuz_budget.value())
