@@ -124,6 +124,7 @@ class MainWindow(QMainWindow):
         self.strip.add_actions("library", self.library.actions_bar)
         self.strip.add_actions("missing", self.health.missing_bar)
         self.strip.add_actions("problems", self.health.problems_bar)
+        self.strip.add_actions("discover", self.discover.actions_bar)
         self.search.query.setPlaceholderText("Search for an artist, or paste a Qobuz link")
         self.topbar.adopt_search(self.search.query)
         self.search.link_handler = lambda links: self.queue_links(links, "from the search box")
@@ -189,6 +190,9 @@ class MainWindow(QMainWindow):
             lambda why, quiet: self._auto_part_done(error=f"library scan: {why}") if quiet and self._auto_running
             else None)
         self.discover.browseArtist.connect(self._browse_artist)
+        self.discover.countChanged.connect(lambda n: self.strip.set_count("discover", n))
+        self.strip.set_count("discover", len(self.discover._visible()))
+        self.search.showSimilar.connect(self.show_similar)
         self.health.browseArtist.connect(self._browse_artist)
         self.settings.runAutomationNow.connect(lambda: self.run_automation(manual=True))
         self.tabs.currentChanged.connect(self._tab_changed)
@@ -329,8 +333,8 @@ class MainWindow(QMainWindow):
             self.qobuz_label.setToolTip("")
         else:
             self.qobuz_label.setText(f"<span style='color:{theme.WARN}'>Safe mode off</span>")
-            self.qobuz_label.setToolTip("Safe mode is off: Discover, background Qobuz requests and faster downloads "
-                                        "are allowed. Switch it back on in Settings → Qobuz contact.")
+            self.qobuz_label.setToolTip("Safe mode is off: background Qobuz requests and faster downloads are "
+                                        "allowed. Switch it back on in Settings → Qobuz contact.")
         self.btn_resume.setVisible(bool(message) and qobuz_guard.guard.permanent())
         self.banner.setVisible(bool(message))
 
@@ -349,12 +353,10 @@ class MainWindow(QMainWindow):
             self.show_status("Qobuz requests are allowed again.")
 
     def _apply_safe_mode(self):
-        """Safe mode: slower Qobuz requests, no background Qobuz requests, and no Discover tab."""
+        """Safe mode: slower Qobuz requests and no background Qobuz requests. (Discover stays: finding artists
+        never asks Qobuz, only its buttons do, at Safe mode's pace.)"""
         safe = prefs.safe_mode()
         qobuz_guard.guard.configure(budget=prefs.qobuz_budget(), gap=prefs.SAFE_GAP if safe else qobuz_guard.GAP)
-        if self.tabs.currentWidget() is self.discover and safe:
-            self.tabs.setCurrentWidget(self.search)         # before hiding it, or Qt picks a neighbour
-        self.tabs.setTabVisible(self.tabs.indexOf(self.discover), not safe)
         self.health.safe_mode_changed()
         self._refresh_qobuz_banner()
         if hasattr(self, "strip"):
@@ -503,6 +505,11 @@ class MainWindow(QMainWindow):
             self.health.scan()
         elif w is self.history:
             self.history.reload()
+
+    def show_similar(self, name):
+        """Discover, listing artists like this one."""
+        self.go_page("discover")
+        self.discover.like(name)
 
     def _browse_artist(self, name):
         self.tabs.setCurrentWidget(self.search)

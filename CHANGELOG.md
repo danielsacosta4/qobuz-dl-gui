@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.16.0 — beta (2026-12-09)
+
+Finding more artists is easier.
+
+- **Discover is always there**, in Safe mode too. Finding artists never asks Qobuz; only the buttons on an artist
+  do, at Safe mode's pace.
+- **Related artists also come from Deezer** (its public list of related artists: no account, no key). Discover no
+  longer comes back empty when your Navidrome server has no Last.fm key. Choose the source in Settings →
+  Navidrome: Navidrome and Deezer (the default), Navidrome only, or Deezer only. Deezer is sent only the artist names
+  you look up; its answers are kept for two weeks.
+- **Artists like…**: type any artist, in your library or not, and see who is like them that you don't have yet.
+  **More like this** on any row hops on to the next artist; **← My suggestions** brings back your own list.
+- **Similar artists** on an artist's page in Search opens Discover with artists like them.
+- Without a Navidrome connection, Discover starts from the artist folders of your library folder.
+- **The page follows the design**: artist pictures, how many fans each has on Deezer, who in your library points to
+  them and a score. More like this, Search on Qobuz and Download latest album sit on the selected row; Hide is on
+  the right-click menu, and Refresh sits on the right of the strip with the number of suggestions beside Discover.
+
 ## 0.15.0 — beta (2026-12-08)
 
 The fourth part of the new look: the Library pages follow the design.

@@ -52,9 +52,11 @@ Settings. It follows your desktop's light or dark theme (or pick one in Settings
   studio albums (on album searches and artist pages), with a side-by-side comparison. Wikipedia pages are read
   through its public API (English, Portuguese, Spanish, French or German). When a list is wrong you can
   correct it yourself: add or remove albums, or point the artist at another Wikipedia page.
-- **Find → Discover** (hidden while Safe mode is on) — artists you don't have yet, similar to the ones in your library
-  according to your **Navidrome** server (which asks Last.fm), optionally weighted by what you play. Qobuz is only
-  asked when you press *Search on Qobuz* or *Download latest album*.
+- **Find → Discover** — artists you don't have yet, related to the ones in your library according to your
+  **Navidrome** server (which asks Last.fm) and **Deezer** (no key needed), optionally weighted by what you play.
+  Type any artist in *Artists like* (or press *Similar artists* on an artist's page in Search) to see who is like
+  them, and *More like this* to keep going. Qobuz is only asked when you press *Search on Qobuz* or *Download latest
+  album*.
 - **Automation** (Settings → Automation, off by default) — a background library check every few hours that can move
   wrong-letter folders (undoable), and finished downloads that are new to the library can be sent there by
   themselves. Automation never contacts Qobuz and never downloads anything.
@@ -72,7 +74,7 @@ do. Every Qobuz request goes through one gate that spaces requests out and, if Q
 rate-limited, **stops all Qobuz requests** until you press *I've been unblocked*. The app uses Qobuz's web-player
 credentials through qobuz-dl, which Qobuz may not permit; use it at your own risk.
 
-**Safe mode** (Settings → Qobuz contact, on by default) keeps Qobuz traffic to the minimum: no Discover, no
+**Safe mode** (Settings → Qobuz contact, on by default) keeps Qobuz traffic to the minimum: no
 *Check on Qobuz* or *Load Qobuz data*, requests 3 seconds apart, album details only when you press *Load details*,
 at most 5 Qobuz link look-ups per click, and downloads one at a time with a 2-second delay between tracks. Leave it
 on, especially after a Qobuz block.
@@ -84,7 +86,8 @@ on, especially after a Qobuz block.
   Releases MusicBrainz doesn't know are shown as *unverified*, not hidden.
 - Wikipedia pages are laid out differently from artist to artist; if a studio-album list reads wrongly, the Compare
   view shows what was found.
-- Discover needs a Last.fm API key on your Navidrome server.
+- Discover's Navidrome suggestions need a Last.fm API key on your Navidrome server; without one, they come from
+  Deezer only.
 - Problems and exact "already have it" checks need a Navidrome connection (Settings → Navidrome).
 - The MusicButler `radar` command of qobuz-dl isn't available in the app.
 
