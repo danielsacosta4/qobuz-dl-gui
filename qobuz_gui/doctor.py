@@ -349,13 +349,13 @@ class Scanner:
 
         # Unofficial: MusicBrainz when it knows the artist, the backup rules otherwise
         if check is None or check.artist is None:
-            reason = musicbrainz.suspicion(cands[0], artist)
+            reason = musicbrainz.unofficial_reason(cands[0])
             if reason:
                 issues.append(Issue(UNOFFICIAL, artist, name, f"Likely unofficial: {reason}",
                                     album_id=al.get("id", ""), folder=folder()))
         else:
             status, _ = check.verdict(cands[0])
-            reason = musicbrainz.suspicion(cands[0], artist)
+            reason = musicbrainz.unofficial_reason(cands[0])
             if status == musicbrainz.BOOTLEG or (status == musicbrainz.UNKNOWN and reason):
                 why = "MusicBrainz lists it as a bootleg" if status == musicbrainz.BOOTLEG else \
                     f"not on MusicBrainz; {reason}"

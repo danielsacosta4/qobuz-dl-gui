@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.17.1 — beta (2026-12-09)
+
+- **Text fits again.** The selected tab or button is drawn in bold, and bold text is wider, so with some desktop
+  fonts the end was cut off ("Downloads 1", "Settin"). Those buttons now keep room for the bold text. The Settings
+  section list widens for long names, long setting labels wrap, and "From your top 40 artists" in Discover fits.
+- **"Likely unofficial" stands out**: an amber "Unofficial?" mark on the cover (a bootleg MusicBrainz knows about
+  gets a red "Bootleg" mark), and the word is bold in the list. The tooltip says why, and that it's a guess.
+- **It's right more often.** It's only a guess, used when MusicBrainz doesn't know the artist. Two changes:
+  - A record released under another artist's name is no longer called unofficial. It's usually a record they
+    feature on, a cover or a remix, so it now says "By <that artist>". It is still left out of the artist's own
+    studio albums.
+  - "Radio" or "FM" in a title no longer counts on its own ("Radio Ga Ga"). It counts only as "radio session",
+    "radio broadcast", "live on … FM" and the like.
+- **MusicBrainz finds artists who changed their name** by the old name too, so their releases can be checked
+  instead of guessed. Artists already looked up are looked up again once.
+- Library doctor no longer reports another artist's record as an unofficial release.
+
 ## 0.17.0 — beta (2026-12-09)
 
 The last part of the new look.

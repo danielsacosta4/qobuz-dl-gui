@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from . import automation, config, navidrome, prefs, theme, updates, wikipedia
 from .client import run_async
 from .download_tab import FolderPicker, quality_combo, set_quality
-from .rows import segmented
+from .rows import TabButton, segmented
 
 # "What gets saved": (heading, [(config key, label, default, inverted)]). An inverted box is ticked when the
 # config value is False (the config says "no_cover", the box says "Save cover.jpg").
@@ -246,6 +246,7 @@ class _Page:
         line.setSpacing(0)
         lab = QLabel(label)
         lab.setFixedWidth(LABEL_W)
+        lab.setWordWrap(True)                  # a long label in a wide font wraps instead of being cut
         lab.setMinimumHeight(28)
         lab.setProperty("rowlabel", True)
         if isinstance(field, QWidget):
@@ -349,7 +350,7 @@ class SettingsTab(QWidget):
                 nl.addSpacing(6)
                 nl.addWidget(line)
                 nl.addSpacing(6)
-            b = QPushButton(name)
+            b = TabButton(name)
             b.setCheckable(True)
             b.setAutoDefault(False)
             b.setProperty("nav", True)
@@ -361,6 +362,8 @@ class SettingsTab(QWidget):
             self.pages[key] = pages[key].scroll()
             self.stack.addWidget(self.pages[key])
         nl.addStretch(1)
+        # wide enough for the longest section name in bold, whatever font the desktop uses
+        nav.setFixedWidth(max(200, max(b.sizeHint().width() for b in self.nav_buttons.values()) + 24))
 
         # Save / Revert
         self.btn_save = QPushButton("Save settings")

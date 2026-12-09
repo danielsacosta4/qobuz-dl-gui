@@ -2,9 +2,10 @@
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSizePolicy, QStackedWidget, QWidget
+from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QSizePolicy, QStackedWidget, QWidget
 
 from . import theme
+from .rows import TabButton
 
 # place id, label, and the pages inside it as (label, key). The window maps each key to a widget.
 PLACES = [
@@ -40,7 +41,7 @@ class TopBar(QWidget):
         self.group.setExclusive(True)
         self.buttons = {}
         for pid, label, _pages in PLACES:
-            b = QPushButton(label)
+            b = TabButton(label)
             b.setCheckable(True)
             b.setProperty("nav", True)
             b.setFocusPolicy(Qt.TabFocus)
@@ -127,7 +128,7 @@ class Strip(QWidget):
         self.buttons = {}
         self._labels = {}
         for i, (label, key) in enumerate(pages):
-            b = QPushButton()
+            b = TabButton()
             b.setCheckable(True)
             b.setProperty("strip", True)
             b.setFocusPolicy(Qt.TabFocus)

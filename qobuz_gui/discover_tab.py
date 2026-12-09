@@ -116,6 +116,7 @@ class DiscoverTab(QWidget):
         self.top_n.setValue(40)
         self.top_n.setPrefix("From your top ")
         self.top_n.setSuffix(" artists")
+        rows.fit_spin(self.top_n)
         self.weigh = QCheckBox("Favour what you play most")
         self.weigh.setChecked(True)
         self.weigh.setToolTip("Artists you play or star in Navidrome count more. Your players must send plays to "

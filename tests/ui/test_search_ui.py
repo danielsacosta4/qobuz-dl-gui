@@ -321,3 +321,31 @@ def test_artist_list_shows_pictures_releases_and_what_you_have(make_window):
     s.view_actions["list"].trigger()
     assert t.horizontalHeader().isVisible() and not any(t.isColumnHidden(c) for c in range(t.columnCount()))
     assert q.calls == []
+
+
+def test_likely_unofficial_stands_out_and_other_artists_records_say_whose(make_window):
+    win, q = search_window(make_window)
+    s = win.search
+    s.official_only.setChecked(False)                                 # show everything on the artist page
+    q.albums_by_artist[7] = [album("1", "First", 1990), album("8", "BBC Radio Sessions", 1994),
+                             album("9", "Sign Your Name", 2001, artist="Twisted Society", artist_id=9)]
+    s.show([{"id": 7, "name": "Band", "albums_count": 3}], "artists", "Artists")
+    s._double_clicked(0, 0)
+    assert wait_for(lambda: s.btn_discog.isVisible(), 5)
+    by_title = {e["title"]: e for e in tiles(win)}
+    radio, other = by_title["BBC Radio Sessions"], by_title["Sign Your Name"]
+    assert radio["flag"] == "Unofficial?" and "Unofficial" not in radio["caption"]   # a mark on the cover
+    assert "guess" in radio["tip"]
+    assert other["flag"] == "" and "By Twisted Society" in other["caption"]              # not a bootleg, just not theirs
+    assert by_title["First"]["flag"] == ""
+
+
+def test_selected_tabs_have_room_for_their_bold_text(make_window):
+    from PySide6.QtGui import QFont, QFontMetrics
+    win, _q = make_window()
+    top = win.topbar
+    top.set_downloads(13)
+    b = top.buttons["downloads"]
+    bold = QFont(b.font())
+    bold.setWeight(QFont.DemiBold)
+    assert b.sizeHint().width() >= QFontMetrics(bold).horizontalAdvance(b.text()) + 20

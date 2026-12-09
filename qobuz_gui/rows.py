@@ -25,6 +25,35 @@ COVER = 32
 PAD = 8
 
 
+class TabButton(QPushButton):
+    """A button whose checked state is drawn in bold. Style sheets don't widen a button when its font gets
+    bolder, so the bold text was cut off ("Downloads 1", "Settings" with no S). This one asks for room for
+    the bold text from the start, so selecting it never moves or clips anything."""
+
+    def _extra(self):
+        text = self.text()
+        if not text:
+            return 0
+        bold = QFont(self.font())
+        bold.setWeight(QFont.DemiBold)
+        return max(0, QFontMetrics(bold).horizontalAdvance(text) - self.fontMetrics().horizontalAdvance(text)) + 2
+
+    def sizeHint(self):
+        s = super().sizeHint()
+        return QSize(s.width() + self._extra(), s.height())
+
+    def minimumSizeHint(self):
+        s = super().minimumSizeHint()
+        return QSize(max(s.width(), self.sizeHint().width()), s.height())
+
+
+def fit_spin(spin):
+    """Gives a spin box with words in it ("From your top 40 artists") room for its longest text."""
+    fm = spin.fontMetrics()
+    text = f"{spin.prefix()}{spin.maximum()}{spin.suffix()}"
+    spin.setMinimumWidth(fm.horizontalAdvance(text) + 48)
+
+
 def segmented(choices, on_click):
     """Two or three buttons side by side, one of them down: [(label, value)] -> (widget, {value: button})."""
     box = QWidget()
@@ -36,7 +65,7 @@ def segmented(choices, on_click):
     group = QButtonGroup(box)
     buttons = {}
     for label, value in choices:
-        b = QPushButton(label)
+        b = TabButton(label)
         b.setCheckable(True)
         b.setProperty("seg", True)
         b.setAutoDefault(False)

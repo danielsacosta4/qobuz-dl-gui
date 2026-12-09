@@ -93,17 +93,19 @@ def kind_of(primary, secondary):
 def find_artist(name):
     """Best MusicBrainz artist for a name, or None."""
     key = norm_title(name)
-    cached = cache.get("mb_artist", key, ARTIST_TTL)
+    cached = cache.get("mb_artist2", key, ARTIST_TTL)
     if cached is not None:
         return cached or None
-    data = _get("artist", query=f'artist:"{name}"', limit=5) or {}
+    # an artist who changed name is found by the old one too (Terence Trent D'Arby is Sananda Maitreya there)
+    quoted = name.replace("\\", " ").replace('"', " ")
+    data = _get("artist", query=f'artist:"{quoted}" OR alias:"{quoted}"', limit=5) or {}
     best = None
     for a in data.get("artists", []):
         names = [a.get("name", "")] + [al.get("name", "") for al in a.get("aliases", []) or []]
         if any(norm_title(n) == key for n in names) and int(a.get("score", 0)) >= 80:
             best = {"id": a["id"], "name": a.get("name", "")}
             break
-    cache.put("mb_artist", key, best or {})
+    cache.put("mb_artist2", key, best or {})
     return best
 
 
@@ -201,25 +203,46 @@ class ArtistCheck:
 
 
 # ---- backup rules when MusicBrainz can't decide -----------------------------------
-_SUSPECT_WORDS = re.compile(r"\b(broadcast|radio|fm|transmission|tribute|karaoke|in the style of|"
-                            r"performed by|interview|unauthori[sz]ed|bootleg)\b", re.IGNORECASE)
+# Words that mark a radio broadcast, tribute or karaoke record. Plain "radio" or "FM" isn't enough on its own
+# ("Radio Ga Ga", "Radio Musicola"), so they only count next to words like "broadcast" or "session".
+_SUSPECT_WORDS = re.compile(
+    r"\b(broadcasts?|transmissions?|radio (?:broadcast|session|show|concert|recordings?)s?|fm broadcast|"
+    r"live (?:on|at) [^()\[\]]{0,40}\bfm\b|live on (?:the )?radio|tribute|karaoke|in the style of|performed by|"
+    r"interviews?|unauthori[sz]ed|bootleg)\b", re.IGNORECASE)
 # Labels known for reissuing radio broadcasts. Kept short on purpose: hiding a label from
 # the Search tab adds to your own list, which is where most of this should come from.
 SUSPECT_LABELS = {"leftfield media", "laser media", "good ship funke", "zip city", "radio loyalty",
                   "hi hat", "chrome dreams"}
 
 
-def suspicion(album, browsed_artist_name=None):
-    """A short reason when an album looks unofficial by itself, else ''."""
+def unofficial_reason(album):
+    """A short reason when an album itself looks like a broadcast, tribute or karaoke record, else ''."""
     text = f"{album.get('title', '')} {album.get('version') or ''}"
     if _SUSPECT_WORDS.search(text):
         return "title suggests a broadcast, tribute or karaoke release"
     label = str((album.get("label") or {}).get("name", "")).lower().strip()
     if label and label in SUSPECT_LABELS:
         return f"label ({label}) mostly issues unofficial broadcasts"
-    if browsed_artist_name:
-        main = str((album.get("artist") or {}).get("name", ""))
-        if main and norm_title(main) != norm_title(browsed_artist_name) and \
-                norm_title(browsed_artist_name) not in norm_title(main):
-            return f"main artist is {main}"
     return ""
+
+
+def other_artist(album, browsed_artist_name):
+    """The album's main artist when it is someone other than the artist being browsed (a record they feature on,
+    a cover or a remix by someone else), else ''. That doesn't make it unofficial, only not theirs."""
+    if not browsed_artist_name:
+        return ""
+    main = str((album.get("artist") or {}).get("name", ""))
+    browsed = norm_title(browsed_artist_name)
+    if main and norm_title(main) != browsed and browsed not in norm_title(main):
+        return main
+    return ""
+
+
+def suspicion(album, browsed_artist_name=None):
+    """A short reason to leave an album out of an artist's own list, else '': it looks unofficial, or it is
+    another artist's record."""
+    reason = unofficial_reason(album)
+    if reason:
+        return reason
+    main = other_artist(album, browsed_artist_name)
+    return f"main artist is {main}" if main else ""
