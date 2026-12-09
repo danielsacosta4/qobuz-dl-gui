@@ -218,6 +218,25 @@ QPushButton[seg="true"] {{ background: transparent; border: 1px solid transparen
                min-height: 22px; color: {text2}; }}
 QPushButton[seg="true"]:hover {{ color: {text}; }}
 QPushButton[seg="true"]:checked {{ background: {bg3}; border-color: {line3}; color: {text}; font-weight: 600; }}
+#setnav {{ background: {bg0}; border-right: 1px solid {line}; }}
+#setnav QPushButton[nav="true"] {{ text-align: left; min-height: 26px; padding: 0 10px; font-weight: 400; }}
+#setnav QPushButton[nav="true"]:checked {{ font-weight: 600; }}
+#navline {{ background: {line}; }}
+#setpage {{ background: {bg0}; }}
+#savebar {{ background: {bg1}; border-top: 1px solid {line}; }}
+#savenote {{ color: {text2}; }}
+#savenote[bad="true"] {{ color: {bad}; }}
+#tablehead {{ background: {bg1}; border-top: 1px solid {line}; border-bottom: 1px solid {line}; }}
+#tablerow {{ border-bottom: 1px solid {line}; }}
+QLabel[h1="true"] {{ font-size: 18px; font-weight: 600; }}
+QLabel[h2="true"] {{ font-weight: 600; }}
+QLabel[hint="true"] {{ color: {text2}; font-size: 12px; }}
+QLabel[hint="true"][bad="true"] {{ color: {bad}; }}
+QLabel[mono="true"] {{ font-family: monospace; }}
+QLabel[dim="true"] {{ color: {text2}; }}
+QLabel[colhead="true"] {{ color: {text2}; font-size: 12px; font-weight: 500; }}
+QLabel[cur="true"] {{ color: {text}; font-weight: 500; }}
+QLabel[cur="false"] {{ color: {text2}; }}
 QPushButton[chip="true"] {{ background: transparent; border: 1px solid {line2}; border-radius: 6px; padding: 0 10px;
                color: {text2}; }}
 QPushButton[chip="true"]:hover {{ color: {text}; background: {bg2}; }}
