@@ -37,3 +37,14 @@ def test_file_cache_round_trip():
     assert cache.read_file("covers", "http://x/1.jpg") == b"img"
     assert cache.read_file("covers", "http://x/1.jpg", max_age=-1) is None
     assert cache.prune_files("covers", -1) == 1
+
+
+def test_quality_badge_for_every_album():
+    from qobuz_gui.search_common import quality_badge
+    assert quality_badge({"hires_streamable": True, "maximum_bit_depth": 24, "maximum_sampling_rate": 192.0}) == \
+        ("24/192", True)
+    assert quality_badge({"hires_streamable": True, "maximum_bit_depth": 24, "maximum_sampling_rate": 44.1}) == \
+        ("24/44.1", True)
+    assert quality_badge({"maximum_bit_depth": 16, "maximum_sampling_rate": 44.1}) == ("16/44.1", False)
+    assert quality_badge({"streamable": True}) == ("16/44.1", False)
+    assert quality_badge({}) == ("", False) and quality_badge(None) == ("", False)

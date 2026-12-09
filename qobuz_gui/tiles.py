@@ -14,7 +14,7 @@ TILE = 160          # cover edge
 GAP = 16            # between tiles
 PAD = 16            # around the grid
 HEAD = 36           # a group heading
-CAPTION = 42        # title + second line under a cover
+CAPTION = 44        # title + second line under a cover (and room for a download bar above them)
 BOX = 18            # the tick box on a cover
 PLURAL = {"Studio album": "Studio albums", "Live album": "Live albums", "Compilation": "Compilations", "EP": "EPs",
           "Single": "Singles", "Soundtrack": "Soundtracks", "Other": "Other"}
@@ -28,7 +28,8 @@ class TileCanvas(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.entries = {}             # i -> dict(i, title, caption, group, cover, owned, muted, tip)
+        self.entries = {}             # i -> dict(i, title, caption, group, cover, owned, muted, tip, badge, hires,
+        #                                         job: "", "queued", "running", "done" …, percent)
         self._groups = []             # (group name, [entry indexes])
         self.order = []               # entry indexes in reading order
         self.selected = set()
@@ -59,6 +60,19 @@ class TileCanvas(QWidget):
         if self.current not in self.entries:
             self.current = None
         self._relayout()
+
+    def update_entries(self, changes):
+        """{i: {field: value}}: changes a few fields of some tiles (e.g. the download state) without laying the
+        grid out again."""
+        changed = False
+        for i, fields in changes.items():
+            e = self.entries.get(i)
+            if e is not None and any(e.get(k) != v for k, v in fields.items()):
+                e.update(fields)
+                changed = True
+        if changed:
+            self.update()
+        return changed
 
     def set_selected(self, ids):
         ids = set(ids) & set(self.entries)
@@ -155,9 +169,11 @@ class TileCanvas(QWidget):
             p.save()
             p.setClipPath(path)
             p.fillRect(cover, QColor(t["bg2"]))
-            pix = self.pix.get(e["cover"]) if e["owned"] else self._greyed(e["cover"])
+            job = e.get("job") or ""
+            coloured = e["owned"] or job == "running"         # a download under way shows its colours
+            pix = self.pix.get(e["cover"]) if coloured else self._greyed(e["cover"])
             if pix is not None:
-                if not e["owned"]:
+                if not coloured:
                     p.setOpacity(0.42)
                 p.drawPixmap(cover, pix)
                 p.setOpacity(1.0)
@@ -166,6 +182,8 @@ class TileCanvas(QWidget):
                 p.drawEllipse(cover.center(), 9, 9)
                 p.drawEllipse(cover.center(), 2, 2)
             p.restore()
+            if job == "running":
+                self._progress(p, cover, e.get("percent") or 0, t)
             on = i in self.selected
             if on or (self.hasFocus() and i == self.current):
                 p.setPen(QPen(QColor(t["focus"] if on else t["line3"]), 2))
@@ -175,7 +193,7 @@ class TileCanvas(QWidget):
                 p.setPen(QPen(QColor(t["line3"]), 1))
                 p.setBrush(Qt.NoBrush)
                 p.drawRoundedRect(QRectF(cover).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
-            if on or not e["owned"] or i == self._hover:    # the tick box
+            if on or (not e["owned"] and job not in ("queued", "running")) or i == self._hover:    # the tick box
                 box = QRectF(self._box_rect(rect))
                 p.setPen(QPen(QColor(t["text"] if on else t["line3"]), 1))
                 p.setBrush(QColor(t["text"] if on else t["field"]))
@@ -185,15 +203,48 @@ class TileCanvas(QWidget):
                     x, y = box.x(), box.y()
                     p.drawPolyline([QPoint(int(x + 4), int(y + 9)), QPoint(int(x + 8), int(y + 13)),
                                     QPoint(int(x + 14), int(y + 5))])
+            if e.get("badge"):
+                self._badge(p, cover, e["badge"], e.get("hires"), small)
             p.setFont(base)
             p.setPen(QColor(t["text3"] if e["muted"] else t["text"]))
-            line = QRect(rect.x(), rect.y() + TILE + 6, TILE, fm.height())
+            line = QRect(rect.x(), rect.y() + TILE + 8, TILE, fm.height())
             p.drawText(line, Qt.AlignLeft | Qt.AlignVCenter, fm.elidedText(e["title"], Qt.ElideRight, TILE))
             p.setFont(small)
             p.setPen(QColor(t["text3"] if e["muted"] else t["text2"]))
             line2 = QRect(rect.x(), line.bottom() + 1, TILE, fms.height())
             p.drawText(line2, Qt.AlignLeft | Qt.AlignVCenter, fms.elidedText(e["caption"], Qt.ElideRight, TILE))
         p.end()
+
+    @staticmethod
+    def _progress(p, cover, percent, t):
+        """A thin bar just under a cover while it downloads."""
+        track = QRectF(cover.x(), cover.bottom() + 3, cover.width(), 3)
+        p.save()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(t["line2"]))
+        p.drawRoundedRect(track, 1, 1)
+        if percent > 0:
+            p.setBrush(QColor(t["info"]))
+            p.drawRoundedRect(QRectF(track.x(), track.y(), track.width() * min(100, percent) / 100, 3), 1, 1)
+        p.restore()
+
+    @staticmethod
+    def _badge(p, cover, text, hires, font):
+        """The quality in the bottom-left corner of a cover ("24/96" in gold for Hi-Res), dark under it so it reads
+        on any picture and in either theme."""
+        f = QFont(font)
+        f.setWeight(QFont.DemiBold)
+        fm = QFontMetrics(f)
+        w, h = fm.horizontalAdvance(text) + 10, fm.height() + 2
+        r = QRectF(cover.x() + 6, cover.bottom() - 6 - h, w, h)
+        p.save()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(12, 10, 8, 200))
+        p.drawRoundedRect(r, 3, 3)
+        p.setFont(f)
+        p.setPen(QColor("#F2C46B") if hires else QColor("#E8E2DA"))
+        p.drawText(r, Qt.AlignCenter, text)
+        p.restore()
 
     # ---- mouse and keyboard --------------------------------------------------
     def mouseMoveEvent(self, event):

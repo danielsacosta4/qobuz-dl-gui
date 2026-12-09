@@ -1,5 +1,8 @@
 """The Search tab's everyday behaviour: results, filters, hiding, the details panel, artist pages."""
-from qobuz_gui import library, prefs
+from PySide6.QtCore import Qt
+
+from qobuz_gui import doctor, library, prefs, rows
+from qobuz_gui.jobs import Job
 
 from .conftest import album, settle, wait_for
 
@@ -132,8 +135,10 @@ def test_album_results_show_as_covers_grouped_by_type(make_window):
         ("Studio album", ["First", "Second"]), ("Live album", ["Live in Tokyo"]), ("EP", ["Third EP"])]
     by_title = {e["title"]: e for e in tiles(win)}
     assert by_title["First"]["owned"] is True and by_title["Second"]["owned"] is False    # greyed when not owned
-    assert by_title["First"]["caption"] == "Band · 1990 · 24-bit / 96 kHz"                # quality only above CD
-    assert by_title["Second"]["caption"] == "Band · 1993"
+    assert by_title["First"]["caption"] == "Band · 1990"                                  # quality is on the cover
+    assert (by_title["First"]["badge"], by_title["First"]["hires"]) == ("24/96", True)
+    assert (by_title["Second"]["badge"], by_title["Second"]["hires"]) == ("16/44.1", False)   # CD quality shows too
+    assert "Hi-Res 24-bit / 96 kHz" in by_title["First"]["tip"]
 
     s.order_box.setCurrentIndex(s.order_box.findData("newest"))
     s._view_chosen()
@@ -253,3 +258,66 @@ def test_when_filters_hide_everything_the_page_says_so(make_window):
     assert s.views.currentWidget() is s.empty and "filtered out" in s.empty.text()
     s.show([], "albums", "Albums for “zzz”")
     assert "Nothing found" in s.empty.text()
+
+
+# ---- the download queue on the covers, and the artist list ---------------------------------------------------
+def test_covers_show_what_is_waiting_downloading_and_downloaded(make_window):
+    win, q = search_window(make_window)
+    s = win.search
+    s.show(BAND, "albums", "Albums")
+    runner = win.runner
+    waiting = Job("Band — Second", ["dl", "https://play.qobuz.com/album/6"])
+    running = Job("Band — Third EP", ["dl", "https://play.qobuz.com/album/3"], status="running", percent=40)
+    done = Job("Band — Live in Tokyo", ["dl", "somewhere else"], status="done")   # found by its title
+    runner.jobs.extend([waiting, running, done])
+    runner.queueChanged.emit()
+    by_title = {e["title"]: e for e in tiles(win)}
+    assert by_title["Second"]["job"] == "queued" and by_title["Second"]["caption"] == "Band · 1993 · Waiting"
+    assert by_title["Third EP"]["job"] == "running" and by_title["Third EP"]["percent"] == 40
+    assert by_title["Third EP"]["caption"].endswith("Downloading 40%")
+    assert by_title["Live in Tokyo"]["caption"].endswith("Downloaded") and by_title["First"]["job"] == ""
+
+    running.percent = 75                                              # progress: the caption follows
+    runner.progress.emit(75, "track 3")
+    assert by_title["Third EP"]["caption"].endswith("Downloading 75%") and by_title["Third EP"]["percent"] == 75
+    waiting.status = "stopped"                                        # taken off the queue: no mark
+    runner.jobChanged.emit(waiting)
+    assert by_title["Second"]["job"] == "" and by_title["Second"]["caption"] == "Band · 1993"
+
+    s.show(BAND, "albums", "Albums again")                            # a new list picks the queue up at once
+    assert {e["title"]: e["job"] for e in tiles(win)}["Third EP"] == "running"
+    assert q.calls == []                                              # nothing here asks Qobuz
+    runner.jobs.clear()
+
+
+def test_artist_list_shows_pictures_releases_and_what_you_have(make_window):
+    win, q = search_window(make_window)
+    s = win.search
+    win.health.completion = [doctor.ArtistCompletion(
+        artist="Band", owned=1, total=3, verified=True,
+        missing=[{"title": "Second", "url": "https://play.qobuz.com/album/2"}, {"title": "Third", "url": ""}])]
+    win.index.artists["solo"] = ["album"]                             # in the library, not counted by a check
+    s.show([{"id": 7, "name": "Band", "albums_count": 5}, {"id": 8, "name": "Solo", "albums_count": 1},
+            {"id": 9, "name": "Stranger"}], "artists", "Artists for “band”")
+    t = s.table
+    assert not t.horizontalHeader().isVisible()
+    assert [c for c in range(t.columnCount()) if not t.isColumnHidden(c)] == [1, 3, 9]
+    by_name = {t.item(r, 1).text(): r for r in range(t.rowCount())}
+    band, solo, stranger = by_name["Band"], by_name["Solo"], by_name["Stranger"]
+    assert t.item(band, 1).data(rows.BOLD) and t.item(band, 1).data(Qt.DecorationRole) is not None   # letter tile
+    assert [t.item(r, 3).text() for r in (band, solo, stranger)] == ["5 releases", "1 release", ""]
+    have = t.item(band, 9)
+    assert have.data(rows.BAR) == (1, 0, 3) and have.data(rows.AFTER) == "1 of 3 studio albums in your library"
+    assert t.item(solo, 9).text() == "In your library" and t.item(solo, 9).data(rows.DOT) == "ok"
+    assert t.item(stranger, 9).text() == "" and not t.item(stranger, 9).data(rows.BAR)
+    assert s.count_label.text() == "3 artists"
+
+    win.runner.jobs.append(Job("Band — Second", ["dl", "https://play.qobuz.com/album/2"]))
+    win.runner.queueChanged.emit()                                    # a missing album queued: a blue segment
+    assert t.item(band, 9).data(rows.BAR) == (1, 1, 3)
+    win.runner.jobs.clear()
+
+    s.show(BAND, "albums", "Albums")                                  # other results keep every column
+    s.view_actions["list"].trigger()
+    assert t.horizontalHeader().isVisible() and not any(t.isColumnHidden(c) for c in range(t.columnCount()))
+    assert q.calls == []
