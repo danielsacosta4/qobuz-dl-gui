@@ -83,6 +83,7 @@ class MainWindow(QMainWindow):
         self.library = LibraryTab(self.show_status)
         self.discover = DiscoverTab(self.session, self.download, self.show_status)
         self.health = HealthTab(self.session, self.download, self.show_status)
+        self.search.completion_provider = lambda: self.health.completion     # "1 of 6 studio albums" on artists
         self.sync = SyncTab(self.runner)
         self.tools = ToolsTab(self.runner)
         self.settings = SettingsTab(self.session, self.show_status)
@@ -186,6 +187,7 @@ class MainWindow(QMainWindow):
         self.history.changed.connect(lambda: self.library.refresh(force=True))
         self.library.autoSendDone.connect(self._auto_sent)
         self.health.scanFinished.connect(self._scan_finished)
+        self.health.scanFinished.connect(lambda *_a: self.search.refresh_marks())
         self.health.scanFailed.connect(
             lambda why, quiet: self._auto_part_done(error=f"library scan: {why}") if quiet and self._auto_running
             else None)
