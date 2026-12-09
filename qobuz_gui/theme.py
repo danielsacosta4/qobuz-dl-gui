@@ -212,7 +212,12 @@ QLabel[muted="true"] {{ color: {text3}; }}
 #foot {{ background: {bg0}; border-top: 1px solid {line}; }}
 #results {{ border: 0; border-top: 1px solid {line}; }}
 #empty {{ background: {bg0}; border-top: 1px solid {line}; padding: 40px; }}
-#details {{ background: transparent; border: 0; padding: 4px 10px; }}
+#details {{ background: transparent; border: 0; padding: 0; }}
+#detailsscroll, #detailsbody {{ background: transparent; border: 0; }}
+#detailsline {{ background: {line}; border: 0; }}
+QLabel#detailstitle, QLabel#detailsname {{ font-size: 14px; font-weight: 600; }}
+QLabel#detailsartist {{ color: {text2}; }}
+QLabel[note="true"] {{ color: {text2}; font-size: 12px; }}
 #segmented {{ background: {bg2}; border: 1px solid {line2}; border-radius: 7px; }}
 QPushButton[seg="true"] {{ background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0 10px;
                min-height: 22px; color: {text2}; }}
@@ -246,6 +251,8 @@ QPushButton[nav="true"] {{ background: transparent; border: 1px solid transparen
 QPushButton[nav="true"]:hover {{ color: {text}; background: {bg3}; }}
 QPushButton[nav="true"]:checked {{ background: {bg3}; color: {text}; font-weight: 600; }}
 QPushButton[nav="true"]:focus {{ border-color: {focus}; }}
+QPushButton[small="true"] {{ padding: 0 8px; }}
+QPushButton[small="true"][menu="true"] {{ padding: 0 26px 0 8px; border-color: {line3}; }}
 QPushButton[quiet="true"] {{ background: transparent; border: 1px solid transparent; color: {text2}; padding: 0 8px; }}
 QPushButton[quiet="true"]:hover {{ color: {text}; background: {bg3}; }}
 QPushButton[quiet="true"]:pressed, QPushButton[quiet="true"]:checked {{ color: {text}; background: {bg3};
