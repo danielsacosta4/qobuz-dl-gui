@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.1 — beta (2026-12-09)
+
+- **Every cover shows its quality** in a small badge on the picture: "16/44.1" for CD quality, "24/96" (in gold) for
+  Hi-Res. Before, only Hi-Res albums said so, and a long second line could cut it off. The full quality is also in
+  the cover's tooltip.
+
 ## 0.16.0 — beta (2026-12-09)
 
 Finding more artists is easier.

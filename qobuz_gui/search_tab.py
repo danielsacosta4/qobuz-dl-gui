@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from . import cache, classify, matching, musicbrainz, prefs, shortcuts, studio, theme
 from .client import run_async
 from .rows import segmented as _segmented
-from .search_common import COVER_TTL, THUMB, WEB_URL, _image, _quality
+from .search_common import COVER_TTL, THUMB, WEB_URL, _image, _quality, quality_badge
 from .search_details import DetailsMixin
 from .search_studio import StudioListMixin
 from .tiles import PLURAL, TILE, TileView
@@ -861,18 +861,20 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         entries = []
         for i, row in enumerate(self.rows):
             state = row.get("state", "")
-            hires = row["quality"][len("Hi-Res "):] if row["quality"].startswith("Hi-Res ") else ""
+            badge, hires = quality_badge(row["item"])
             official = row.get("official", "").replace("⚠ ", "")
-            parts = [row["year"], row["edition"], hires, official if official not in ("", "Official") else "",
+            parts = [row["year"], row["edition"], official if official not in ("", "Official") else "",
                      "Downloaded" if state == "history" else ""]
             if artist is None:
                 parts.insert(0, row["artist"])
             tip = row["title"] + (f" ({row['edition']})" if row["edition"] else "") + "\n" + \
+                (row["quality"] + "\n" if row["quality"] else "") + \
                 ("In your library" if state == "library" else
                  "Downloaded, not in your library yet" if state == "history" else "Not in your library")
             entries.append(dict(i=i, title=row["title"], caption=" · ".join(x for x in parts if x),
                                 group=classify.filter_kind(row["release"]), cover=row["cover"],
                                 owned=state == "library", muted=self._hidden(row["item"]), tip=tip,
+                                badge=badge, hires=hires,
                                 year=row["year"] or ("0000" if not newest else "9999")))
         entries.sort(key=lambda e: (e["year"], e["title"].lower()), reverse=newest)
         canvas = self.tiles.canvas

@@ -43,6 +43,23 @@ def _quality(item):
     return ""
 
 
+def quality_badge(item):
+    """The short quality for a cover ("24/96", "16/44.1") and whether it is Hi-Res, or ("", False) when unknown."""
+    item = item or {}
+    hires = bool(item.get("hires_streamable") or item.get("hires"))
+    if hires:
+        bits, rate = item.get("maximum_bit_depth") or 24, item.get("maximum_sampling_rate") or 96
+    elif "maximum_bit_depth" in item or "streamable" in item:
+        bits, rate = item.get("maximum_bit_depth") or 16, item.get("maximum_sampling_rate") or 44.1
+    else:
+        return "", False
+    try:
+        rate = f"{float(rate):g}"
+    except (TypeError, ValueError):
+        return "", False
+    return f"{bits}/{rate}", hires
+
+
 def _duration(seconds):
     seconds = int(seconds or 0)
     h, rem = divmod(seconds, 3600)

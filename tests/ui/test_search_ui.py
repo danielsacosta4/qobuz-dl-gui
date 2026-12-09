@@ -132,8 +132,10 @@ def test_album_results_show_as_covers_grouped_by_type(make_window):
         ("Studio album", ["First", "Second"]), ("Live album", ["Live in Tokyo"]), ("EP", ["Third EP"])]
     by_title = {e["title"]: e for e in tiles(win)}
     assert by_title["First"]["owned"] is True and by_title["Second"]["owned"] is False    # greyed when not owned
-    assert by_title["First"]["caption"] == "Band · 1990 · 24-bit / 96 kHz"                # quality only above CD
-    assert by_title["Second"]["caption"] == "Band · 1993"
+    assert by_title["First"]["caption"] == "Band · 1990"                                  # quality is on the cover
+    assert (by_title["First"]["badge"], by_title["First"]["hires"]) == ("24/96", True)
+    assert (by_title["Second"]["badge"], by_title["Second"]["hires"]) == ("16/44.1", False)   # CD quality shows too
+    assert "Hi-Res 24-bit / 96 kHz" in by_title["First"]["tip"]
 
     s.order_box.setCurrentIndex(s.order_box.findData("newest"))
     s._view_chosen()
