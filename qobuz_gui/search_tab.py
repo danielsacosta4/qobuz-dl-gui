@@ -30,6 +30,8 @@ HINTS = {
     "artists": "Double-click an artist to see their releases.",
     "playlists": "A double-click downloads the playlist.",
 }
+UNOFFICIAL = "⚠ Likely unofficial"
+FLAGS = {UNOFFICIAL: "Unofficial?", "Bootleg": "Bootleg"}     # Official column -> the mark on a cover
 TAB_ORDER = [("artists", "Artists"), ("albums", "Albums"), ("tracks", "Tracks"), ("playlists", "Playlists")]
 COLUMNS = ["", "Title", "Artist", "Release", "Official", "Edition", "Explicit", "Year", "Quality", "Have"]
 (C_ICON, C_TITLE, C_ARTIST, C_RELEASE, C_OFFICIAL, C_EDITION, C_EXPLICIT, C_YEAR, C_QUALITY,
@@ -127,6 +129,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.limit.setRange(5, 500)
         self.limit.setValue(50)
         self.limit.setPrefix("Show ")
+        rows.fit_spin(self.limit)
         self.limit.setToolTip("How many results to ask Qobuz for")
         self.btn_search = QPushButton("Search")
         self.btn_search.hide()                       # Enter in the search field at the top does this
@@ -142,7 +145,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         bar.setContentsMargins(16, 0, 16, 0)
         bar.setSpacing(0)
         for n, (key, label) in enumerate(TAB_ORDER):
-            b = QPushButton(label)
+            b = rows.TabButton(label)
             b.setCheckable(True)
             b.setProperty("strip", True)
             b.setFocusPolicy(Qt.TabFocus)
@@ -592,17 +595,27 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
 
     def _official(self, item, artist):
         """(label, tooltip, colour) for the Official column."""
-        reason = musicbrainz.suspicion(item, artist)
+        reason = musicbrainz.unofficial_reason(item)
+        other = musicbrainz.other_artist(item, artist)
+        by_other = (f"By {other}", f"Released under {other}'s name, so it isn't counted as {artist}'s own album. "
+                    "It's usually a record they feature on, a cover or a remix, not a bootleg.", QColor(theme.MUTED))
         if self.mb_check is not None and self.mb_check.artist is not None:
             status, _ = self.mb_check.verdict(item)
             if status == musicbrainz.OFFICIAL:
                 return "Official", "Listed as an official release on MusicBrainz", QColor(theme.OK)
             if status == musicbrainz.BOOTLEG:
                 return "Bootleg", "MusicBrainz lists this as a bootleg", QColor(theme.ERROR)
+            if other and not reason:
+                return by_other
             tip = "MusicBrainz doesn't know this release" + (f"; {reason}" if reason else "")
             return "Unverified", tip, QColor(theme.WARN)
         if reason:
-            return "⚠ Likely unofficial", reason[:1].upper() + reason[1:], QColor(theme.WARN)
+            why = f"MusicBrainz doesn't know {artist}, so it can't be checked." if artist else \
+                "Open the artist to check it on MusicBrainz."
+            return (UNOFFICIAL, f"{reason[:1].upper()}{reason[1:]}. This is a guess from the title or label. {why}",
+                    QColor(theme.WARN))
+        if other:
+            return by_other
         return "", "", None
 
     def _hidden(self, item):
@@ -768,6 +781,7 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
             if kind == "albums":
                 official, official_tip, official_colour = self._official(item, self.current[3] if self.current else None)
                 row["official"] = official
+                row["official_tip"] = official_tip
             values = {C_TITLE: row["title"], C_ARTIST: row["artist"], C_RELEASE: row["release"],
                       C_OFFICIAL: official, C_EDITION: row["edition"], C_EXPLICIT: row["explicit"],
                       C_YEAR: row["year"], C_QUALITY: row["quality"], C_HAVE: have}
@@ -781,6 +795,10 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
                     cell.setToolTip("In your library" if have == "✔" else "In the download history")
                 if c == C_OFFICIAL and official:
                     cell.setToolTip(official_tip)
+                    if official in FLAGS:
+                        f = cell.font()
+                        f.setBold(True)
+                        cell.setFont(f)
                     if official_colour is not None:
                         cell.setForeground(QBrush(official_colour))
                 if self._hidden(item):
@@ -877,15 +895,18 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         doing, _dot = jobs.job_state(job)
         if not doing and state == "history":
             doing = "Downloaded"
-        official = row.get("official", "").replace("⚠ ", "")
-        parts = [row["year"], row["edition"], official if official not in ("", "Official") else "", doing]
+        official = row.get("official", "")
+        flag = FLAGS.get(official, "")                 # shown as a mark on the cover instead of in the caption
+        parts = [row["year"], row["edition"], official if official not in ("", "Official") and not flag else "", doing]
         if artist is None:
             parts.insert(0, row["artist"])
         where = ("In your library" if state == "library" else
                  "Downloaded, not in your library yet" if state == "history" else "Not in your library")
         tip = row["title"] + (f" ({row['edition']})" if row["edition"] else "") + "\n" + \
             (row["quality"] + "\n" if row["quality"] else "") + where + (f"\n{doing}" if job is not None else "")
-        return dict(caption=" · ".join(x for x in parts if x), tip=tip,
+        if flag:
+            tip += f"\n{official.replace('⚠ ', '')}: {row.get('official_tip', '')}"
+        return dict(caption=" · ".join(x for x in parts if x), tip=tip, flag=flag,
                     job=job.status if job is not None else "", percent=job.percent if job is not None else 0)
 
     def _queue_changed(self, *_args):

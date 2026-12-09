@@ -23,7 +23,14 @@ from .search_common import ALBUM_TTL, COVER_TTL, WEB_URL, _quality
 HERO = 96          # cover edge in the panel
 FEW = 10           # tracks shown before "Show all"
 OFFICIAL = {"Official": "Yes, on MusicBrainz", "Bootleg": "No, a bootleg (MusicBrainz)",
-            "Unverified": "Not on MusicBrainz", "⚠ Likely unofficial": "Likely not"}
+            "Unverified": "Not on MusicBrainz", "⚠ Likely unofficial": "Likely not (a guess)"}
+
+
+def official_fact(label):
+    """The Official line of the details panel for what the Official column says."""
+    if label.startswith("By "):
+        return f"Another artist's record ({label[3:]})"
+    return OFFICIAL.get(label, "")
 
 
 def _released(text):
@@ -435,7 +442,7 @@ class DetailsMixin:
             facts.append(("Explicit", "Yes"))
         elif self._clean_twin(a):
             facts.append(("Explicit", "No, clean version"))
-        facts.append(("Official", OFFICIAL.get(row.get("official", ""), "")))
+        facts.append(("Official", official_fact(row.get("official", ""))))
         self.detail_facts.setText(
             "<table cellspacing='0' cellpadding='0'>" + "".join(
                 f"<tr><td style='color:{t['text2']}; padding:2px 14px 2px 0'>{e(k)}</td>"

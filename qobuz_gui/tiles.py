@@ -205,6 +205,8 @@ class TileCanvas(QWidget):
                                     QPoint(int(x + 14), int(y + 5))])
             if e.get("badge"):
                 self._badge(p, cover, e["badge"], e.get("hires"), small)
+            if e.get("flag"):
+                self._flag(p, cover, e["flag"], small)
             p.setFont(base)
             p.setPen(QColor(t["text3"] if e["muted"] else t["text"]))
             line = QRect(rect.x(), rect.y() + TILE + 8, TILE, fm.height())
@@ -243,6 +245,24 @@ class TileCanvas(QWidget):
         p.drawRoundedRect(r, 3, 3)
         p.setFont(f)
         p.setPen(QColor("#F2C46B") if hires else QColor("#E8E2DA"))
+        p.drawText(r, Qt.AlignCenter, text)
+        p.restore()
+
+    @staticmethod
+    def _flag(p, cover, text, font):
+        """A warning in the top-right corner of a cover: "Unofficial?" in amber, "Bootleg" in red."""
+        f = QFont(font)
+        f.setWeight(QFont.DemiBold)
+        fm = QFontMetrics(f)
+        colour = QColor("#FF8A7A") if text == "Bootleg" else QColor("#F2B24B")
+        w, h = fm.horizontalAdvance(text) + 12, fm.height() + 2
+        r = QRectF(cover.right() + 1 - 6 - w, cover.y() + 6, w, h)
+        p.save()
+        p.setPen(QPen(colour, 1))
+        p.setBrush(QColor(12, 10, 8, 215))
+        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3)
+        p.setFont(f)
+        p.setPen(colour)
         p.drawText(r, Qt.AlignCenter, text)
         p.restore()
 
