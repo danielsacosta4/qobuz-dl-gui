@@ -7,7 +7,7 @@ from PySide6.QtGui import QActionGroup, QBrush, QColor, QDesktopServices, QIcon,
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
-    QPushButton, QSpinBox, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout,
+    QPushButton, QSpinBox, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
     QWidget,
 )
 
@@ -334,53 +334,8 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self.views.addWidget(self.tiles)
         self.views.addWidget(self.empty)
 
-        # --- details: a panel on the right while something is selected
-        self.details = QTextBrowser()
-        self.details.setObjectName("details")
-        self.details.setOpenExternalLinks(True)
-        self.details.setHtml(self._empty_details())
-        self.btn_detail_dl = QPushButton("Download this album")
-        self.btn_detail_dl.setEnabled(False)
-        self.btn_detail_dl.setVisible(False)
-        self.btn_detail_load = QPushButton("Load details (1 Qobuz request)")
-        self.btn_detail_load.setVisible(False)
-        self.btn_open = QPushButton("Open on Qobuz")
-        self.btn_copy = QPushButton("Copy links")
-        det_title = QLabel("Details")
-        det_title.setProperty("heading", True)
-        self.btn_close_details = QPushButton("✕")
-        self.btn_close_details.setProperty("quiet", True)
-        self.btn_close_details.setToolTip("Close the details (they open again when you pick something else)")
-        self.btn_close_details.setFixedWidth(30)
-        det_head = QHBoxLayout()
-        det_head.setContentsMargins(16, 10, 8, 0)
-        det_head.addWidget(det_title)
-        det_head.addStretch(1)
-        det_head.addWidget(self.btn_close_details)
-        det_buttons = QHBoxLayout()
-        det_buttons.setSpacing(6)
-        det_buttons.addWidget(self.btn_open)
-        det_buttons.addWidget(self.btn_copy)
-        det_buttons.addStretch(1)
-        det_foot = QVBoxLayout()
-        det_foot.setContentsMargins(16, 6, 16, 14)
-        det_foot.setSpacing(6)
-        det_foot.addWidget(self.btn_detail_load)
-        det_foot.addWidget(self.btn_detail_dl)
-        det_foot.addLayout(det_buttons)
-        det_box = QVBoxLayout()
-        det_box.setContentsMargins(1, 0, 0, 0)
-        det_box.setSpacing(0)
-        det_box.addLayout(det_head)
-        det_box.addWidget(self.details, 1)
-        det_box.addLayout(det_foot)
-        self.details_panel = QWidget()
-        self.details_panel.setObjectName("side")
-        self.details_panel.setAttribute(Qt.WA_StyledBackground, True)
-        self.details_panel.setLayout(det_box)
-        self.details_panel.setMinimumWidth(280)
-        self.details_panel.setVisible(False)
-        self._details_closed = False
+        # --- details: a panel on the right while something is selected (built in search_details.py)
+        self._build_details_panel()
 
         split = QSplitter(Qt.Horizontal)
         split.setHandleWidth(1)
