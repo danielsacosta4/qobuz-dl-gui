@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.17.0 — beta (2026-12-09)
+
+The last part of the new look.
+
+- **Settings has its sections down the left**: Safe mode, Qobuz account, Downloads and tags, Library and Navidrome,
+  Automation, App and tray, and About. Every setting is kept. Revert and Save are on only when something changed,
+  and the bar under the page says which sections have unsaved changes. A wrong file-name format is shown in red on
+  its own tab instead of in a pop-up. The "Don't save …" options now read the positive way ("Save cover.jpg"); the
+  same values are saved. About shows both versions and where things are kept, with buttons to open those folders.
+- **Album details** in Search: a cover beside the title, the facts (in your library or not, type, release date,
+  label, genre, length, quality), Download this album, Open on Qobuz, Copy link and a Hide menu, then the track
+  list (the first 10 tracks, with "Show all"). In Safe mode the tracks still load only when you press Load details.
+- **Artist results**: each artist with a picture, the number of releases and, for artists you have, "2 of 6 studio
+  albums in your library" with a small bar (from your last Missing albums check, so Qobuz isn't asked).
+- **Covers show what the queue is doing**: "Waiting", "Downloading 36%" with a thin bar under the cover, or
+  "Downloaded".
+
 ## 0.16.1 — beta (2026-12-09)
 
 - **Every cover shows its quality** in a small badge on the picture: "16/44.1" for CD quality, "24/96" (in gold) for
