@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import cache, classify, matching, musicbrainz, prefs, shortcuts, studio, theme
+from . import cache, classify, jobs, matching, musicbrainz, prefs, rows, shortcuts, studio, theme
 from .client import run_async
 from .rows import segmented as _segmented
 from .search_common import COVER_TTL, THUMB, WEB_URL, _image, _quality, quality_badge
@@ -34,6 +34,7 @@ TAB_ORDER = [("artists", "Artists"), ("albums", "Albums"), ("tracks", "Tracks"),
 COLUMNS = ["", "Title", "Artist", "Release", "Official", "Edition", "Explicit", "Year", "Quality", "Have"]
 (C_ICON, C_TITLE, C_ARTIST, C_RELEASE, C_OFFICIAL, C_EDITION, C_EXPLICIT, C_YEAR, C_QUALITY,
  C_HAVE) = range(len(COLUMNS))
+ARTIST_COLUMNS = (C_TITLE, C_RELEASE, C_HAVE)     # artist results: the name, "24 releases", what you have
 
 
 def row_for(item, kind):
@@ -61,10 +62,12 @@ def row_for(item, kind):
             have_artist=(album.get("artist") or {}).get("name", artist), album_title=album.get("title", ""),
         )
     if kind == "artists":
+        n = item.get("albums_count")
         return dict(
             url=f"{WEB_URL}artist/{item.get('id')}", id=item.get("id"), album_id=None,
             cover=_image(item, kind), title=item.get("name", ""), artist="",
-            release=f"{item.get('albums_count', '?')} releases", edition="", explicit="", year="",
+            release=f"{n} release{'s' if n != 1 else ''}" if isinstance(n, int) else "", edition="", explicit="",
+            year="",
             quality="", browse_artist=(item.get("id"), item.get("name", "")), have_title="",
         )
     owner = (item.get("owner") or {}).get("name", "")
@@ -108,6 +111,9 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         self._completion_cache = (None, (0, 0))
         self._details_html = ""
         self.link_handler = None      # set by the window: what to do with Qobuz links typed into the search field
+        self.completion_provider = None   # set by the window: the last library check (studio albums per artist)
+        self._artist_pics = {}        # picture url -> QIcon for the artist list
+        self._artist_rows = None      # whether the table is set up for artists (one look) or for the rest
 
         # --- what to look for: the result types as tabs, how many, and your favourites
         self.query = QLineEdit()
@@ -446,6 +452,13 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         canvas.ranged.connect(self._tile_ranged)
         canvas.opened.connect(lambda i: self._double_clicked(self._table_row(i), 0))
         canvas.menuAsked.connect(self._tile_menu)
+        runner = getattr(download_tab, "runner", None)   # the download queue: its state shows on the covers
+        if runner is not None:
+            runner.jobAdded.connect(self._queue_changed)
+            runner.jobChanged.connect(self._queue_changed)
+            runner.queueChanged.connect(self._queue_changed)
+            runner.progress.connect(self._queue_changed)
+            runner.progressIdle.connect(self._queue_changed)
 
     # ---- the controls that stand for a hidden combo box ---------------------------------
     def _sync_kind_tabs(self):
@@ -774,6 +787,9 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
 
     def _fill(self, items, kind, total):
         index = self.index_provider()
+        self._artist_look(kind == "artists")
+        queue = self._queue_maps()
+        studios = self._studio_counts() if kind == "artists" else {}
         self.table.setSortingEnabled(False)
         self.table.clearContents()
         self.table.setRowCount(len(items))
@@ -815,11 +831,16 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
                 if self._hidden(item):
                     cell.setForeground(QBrush(QColor(theme.MUTED)))
                 self.table.setItem(r, c, cell)
-            if row["cover"]:
+            if kind == "artists":
+                self._artist_cells(r, row, studios.get(matching.norm_artist(row["title"])), queue, index)
+            elif row["cover"]:
                 self._cover(row["cover"], icon_item)
         self.table.setSortingEnabled(True)
         hidden = total - len(items)
-        self.count_label.setText(f"{len(items)} shown" + (f" · {hidden} hidden by filters" if hidden else ""))
+        if kind == "artists":
+            self.count_label.setText(f"{len(items)} artist{'s' if len(items) != 1 else ''}")
+        else:
+            self.count_label.setText(f"{len(items)} shown" + (f" · {hidden} hidden by filters" if hidden else ""))
         self._fill_tiles(kind)
 
     # ---- the Covers view: the same rows as tiles ---------------------------------
@@ -856,26 +877,16 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
             self.tiles.canvas.set_entries([], [])
             self._selection_changed()
             return
-        artist = self.current[3] if self.current else None
         newest = self.order_box.currentData() == "newest"
+        queue = self._queue_maps()
         entries = []
         for i, row in enumerate(self.rows):
             state = row.get("state", "")
             badge, hires = quality_badge(row["item"])
-            official = row.get("official", "").replace("⚠ ", "")
-            parts = [row["year"], row["edition"], official if official not in ("", "Official") else "",
-                     "Downloaded" if state == "history" else ""]
-            if artist is None:
-                parts.insert(0, row["artist"])
-            tip = row["title"] + (f" ({row['edition']})" if row["edition"] else "") + "\n" + \
-                (row["quality"] + "\n" if row["quality"] else "") + \
-                ("In your library" if state == "library" else
-                 "Downloaded, not in your library yet" if state == "history" else "Not in your library")
-            entries.append(dict(i=i, title=row["title"], caption=" · ".join(x for x in parts if x),
-                                group=classify.filter_kind(row["release"]), cover=row["cover"],
-                                owned=state == "library", muted=self._hidden(row["item"]), tip=tip,
-                                badge=badge, hires=hires,
-                                year=row["year"] or ("0000" if not newest else "9999")))
+            entries.append(dict(i=i, title=row["title"], group=classify.filter_kind(row["release"]),
+                                cover=row["cover"], owned=state == "library", muted=self._hidden(row["item"]),
+                                badge=badge, hires=hires, year=row["year"] or ("0000" if not newest else "9999"),
+                                **self._tile_state(row, queue)))
         entries.sort(key=lambda e: (e["year"], e["title"].lower()), reverse=newest)
         canvas = self.tiles.canvas
         for e in entries:
@@ -884,6 +895,135 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
         canvas.set_entries(entries, classify.KINDS)
         self.views.setCurrentWidget(self.tiles)
         self._selection_changed()
+
+    # ---- the download queue on the covers ------------------------------------------
+    def _queue_maps(self):
+        runner = getattr(self.download_tab, "runner", None)
+        return jobs.album_jobs(runner.jobs) if runner is not None else ({}, {})
+
+    @staticmethod
+    def _job_of(queue, album_id, *titles):
+        """The newest download job for an album (by its Qobuz id, else by "Artist — Title"), or None. A stopped
+        one counts as not queued."""
+        by_id, by_title = queue
+        job = by_id.get(str(album_id)) if album_id else None
+        for t in titles:
+            if job is None and t:
+                job = by_title.get(t.casefold())
+        return job if job is not None and job.status != "stopped" else None
+
+    def _tile_state(self, row, queue):
+        """The parts of a cover that follow the download queue: job, percent, caption and tooltip."""
+        artist = self.current[3] if self.current else None
+        who = artist or row["artist"]
+        job = self._job_of(queue, row.get("album_id"), f"{who} — {row['title']}",
+                           f"{who} — {row['title']} ({row['edition']})" if row["edition"] else "")
+        state = row.get("state", "")
+        doing, _dot = jobs.job_state(job)
+        if not doing and state == "history":
+            doing = "Downloaded"
+        official = row.get("official", "").replace("⚠ ", "")
+        parts = [row["year"], row["edition"], official if official not in ("", "Official") else "", doing]
+        if artist is None:
+            parts.insert(0, row["artist"])
+        where = ("In your library" if state == "library" else
+                 "Downloaded, not in your library yet" if state == "history" else "Not in your library")
+        tip = row["title"] + (f" ({row['edition']})" if row["edition"] else "") + "\n" + \
+            (row["quality"] + "\n" if row["quality"] else "") + where + (f"\n{doing}" if job is not None else "")
+        return dict(caption=" · ".join(x for x in parts if x), tip=tip,
+                    job=job.status if job is not None else "", percent=job.percent if job is not None else 0)
+
+    def _queue_changed(self, *_args):
+        """Something was queued, started, moved on or finished: refresh the marks without rebuilding the list."""
+        if not self.current or not self.rows:
+            return
+        queue = self._queue_maps()
+        kind = self.current[1]
+        canvas = self.tiles.canvas
+        if kind == "albums" and canvas.entries:
+            canvas.update_entries({i: self._tile_state(self.rows[i], queue) for i in canvas.entries})
+        elif kind == "artists":
+            studios = self._studio_counts()
+            index = self.index_provider()
+            for r in range(self.table.rowCount()):
+                row = self._row(r)
+                if row is not None:
+                    self._artist_have(r, studios.get(matching.norm_artist(row["title"])), queue, index)
+
+    # ---- the artist list --------------------------------------------------------------
+    def _artist_look(self, on):
+        """Artist results as the design has them: a picture and the name, "24 releases", and how many of their
+        studio albums you have. The other result types keep every column."""
+        if self._artist_rows == on:
+            return
+        self._artist_rows = on
+        t = self.table
+        hh = t.horizontalHeader()
+        if not hasattr(self, "_lines"):
+            self._lines = rows.Lines(t, rows.ROW)
+        for c in range(len(COLUMNS)):
+            t.setColumnHidden(c, on and c not in ARTIST_COLUMNS)
+        for c in ARTIST_COLUMNS:
+            t.setItemDelegateForColumn(c, self._lines if on else None)
+        hh.setVisible(not on)
+        t.verticalHeader().setDefaultSectionSize(rows.ROW if on else THUMB + 8)
+        hh.setSectionResizeMode(C_TITLE, QHeaderView.ResizeToContents if on else QHeaderView.Stretch)
+        hh.setMaximumSectionSize(360 if on else -1)          # a very long name doesn't push the rest away
+        hh.setSectionResizeMode(C_RELEASE, QHeaderView.Fixed if on else QHeaderView.ResizeToContents)
+        if on:
+            t.setColumnWidth(C_RELEASE, 100)
+        hh.setSectionResizeMode(C_HAVE, QHeaderView.Stretch if on else QHeaderView.ResizeToContents)
+
+    def _studio_counts(self):
+        """{artist name: ArtistCompletion} from the last library check (kept on this computer; nothing is asked
+        online)."""
+        found = {}
+        for c in (self.completion_provider() if self.completion_provider else None) or []:
+            if c.total:
+                for name in [c.artist, *(c.names or [])]:
+                    found.setdefault(matching.norm_artist(name), c)
+        return found
+
+    def _artist_cells(self, r, row, studio_count, queue, index):
+        name = self.table.item(r, C_TITLE)
+        name.setData(rows.BOLD, True)
+        url = row["cover"]
+        name.setData(Qt.DecorationRole, self._artist_pics.get(url) or rows.letter_icon(row["title"]))
+        if url and url not in self._artist_pics:
+            self._cover(url, name, artist=True)
+        releases = self.table.item(r, C_RELEASE)
+        releases.setData(rows.TONE, "text2")
+        releases.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self._artist_have(r, studio_count, queue, index)
+
+    def _artist_have(self, r, c, queue, index):
+        """"1 of 6 studio albums in your library" with a bar, from the last library check; "In your library" when
+        the library has the artist but no check has counted them yet; else nothing."""
+        cell = self.table.item(r, C_HAVE)
+        row = self._row(r)
+        if cell is None or row is None:
+            return
+        text, bar, after, dot, tip = "", None, "", None, ""
+        if c is not None:
+            active = [j for m in c.missing
+                      if (j := self._job_of(queue, jobs.album_id(m.get("url")), f"{c.artist} — {m['title']}"))
+                      is not None and j.status in ("queued", "running")]
+            running = sum(1 for j in active if j.status == "running")
+            bar = (c.owned, len(active), c.total)
+            after = f"{c.owned} of {c.total} studio albums in your library"
+            more = [f"{running} downloading" if running else "",
+                    f"{len(active) - running} waiting" if len(active) > running else ""]
+            tip = after + (" (" + ", ".join(m for m in more if m) + ")" if any(more) else "") + \
+                "\nCounted by the last library check (Library, Missing albums)"
+        elif index is not None and index.has_artist(row["title"]):
+            text, dot, tip = "In your library", "ok", "Albums under this name are in your library"
+        cell.setText(text)
+        cell.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        cell.setData(rows.BAR, bar)
+        cell.setData(rows.AFTER, after)
+        cell.setData(rows.DOT, dot)
+        cell.setData(rows.TONE, "text2")
+        cell.setToolTip(tip)
 
     def _table_row(self, rows_index):
         for r in range(self.table.rowCount()):
@@ -938,39 +1078,57 @@ class SearchTab(StudioListMixin, DetailsMixin, QWidget):
             self.table.selectRow(r)
         self._menu_for(r, global_pos)
 
-    def _cover(self, url, cell):
-        if url in self.covers:
-            cell.setIcon(self.covers[url])
+    def _cover(self, url, cell, artist=False):
+        """Puts the picture at url on a cell: a square thumbnail, or for an artist a small rounded picture."""
+        known = self._artist_pics.get(url) if artist else self.covers.get(url)
+        if known is not None:
+            self._set_picture(cell, known, artist)
             return
         data = cache.read_file("covers", url, COVER_TTL)
         if data:
             pix = QPixmap()
             if pix.loadFromData(data):
-                icon = QIcon(pix.scaled(THUMB, THUMB, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
-                self.covers[url] = icon
-                self._keep_tile_cover(url, pix)
-                cell.setIcon(icon)
+                self._set_picture(cell, self._picture_loaded(url, pix, artist), artist)
                 return
         waiting = self.pending.get(url)
         if waiting is not None:
-            waiting.append(cell)
+            waiting.append((cell, artist))
             return
-        self.pending[url] = [cell]
+        self.pending[url] = [(cell, artist)]
         reply = self.net.get(QNetworkRequest(QUrl(url)))
         reply.finished.connect(lambda r=reply, u=url: self._cover_loaded(r, u))
 
+    def _picture_loaded(self, url, pix, artist):
+        """Keeps a loaded picture in the forms the list and the covers use; returns the one asked for."""
+        if artist:
+            img = pix.toImage().scaled(2 * rows.COVER, 2 * rows.COVER, Qt.KeepAspectRatioByExpanding,
+                                       Qt.SmoothTransformation)
+            icon = self._artist_pics[url] = rows.image_icon(img)
+            return icon
+        icon = QIcon(pix.scaled(THUMB, THUMB, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
+        self.covers[url] = icon
+        self._keep_tile_cover(url, pix)
+        return icon
+
+    @staticmethod
+    def _set_picture(cell, icon, artist):
+        if artist:
+            cell.setData(Qt.DecorationRole, icon)
+        else:
+            cell.setIcon(icon)
+
     def _cover_loaded(self, reply, url):
-        cells = self.pending.pop(url, [])
+        waiting = self.pending.pop(url, [])
         pix = QPixmap()
         data = bytes(reply.readAll())
         if pix.loadFromData(data):
             cache.write_file("covers", url, data)
-            icon = QIcon(pix.scaled(THUMB, THUMB, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
-            self.covers[url] = icon
-            self._keep_tile_cover(url, pix)
-            for cell in cells:
+            made = {}
+            for cell, artist in waiting:
+                if artist not in made:
+                    made[artist] = self._picture_loaded(url, pix, artist)
                 try:
-                    cell.setIcon(icon)
+                    self._set_picture(cell, made[artist], artist)
                 except RuntimeError:
                     pass  # the row was replaced by a newer search
         reply.deleteLater()

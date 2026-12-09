@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import automation, doctor, history, matching, navidrome, prefs, qobuz_guard, rows, rules, safeio, studio, theme
+from . import (automation, doctor, history, jobs, matching, navidrome, prefs, qobuz_guard, rows, rules, safeio, studio,
+               theme)
 from .client import run_async
 from .library_tab import library_folder
 from .studio_dialog import EMPTY_LIST, StudioCompare, no_list_found
@@ -655,17 +656,7 @@ class HealthTab(QWidget):
     @staticmethod
     def _job_state(job):
         """(text, dot colour) of an album that is in the download queue."""
-        if job is None:
-            return "", None
-        if job.status == "running":
-            return f"Downloading {job.percent}%" if job.percent else "Downloading", "info"
-        if job.status == "queued":
-            return "Waiting", "text3"
-        if job.status == "done":
-            return "Downloaded", "ok"
-        if job.status == "failed":
-            return "Download failed", "bad"
-        return "Stopped", "text3"
+        return jobs.job_state(job)
 
     def _fill_tree(self, *_args):
         keep = self._current_artist()

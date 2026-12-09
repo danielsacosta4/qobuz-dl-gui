@@ -456,6 +456,11 @@ class LibraryIndex:
                     idx.artists.setdefault(_norm(artist), []).extend(albums)
         return idx.refresh_history(db_path)
 
+    def has_artist(self, artist):
+        """True when the library holds albums by this artist (by name only: nothing is asked online)."""
+        key = _norm(artist)
+        return bool(key) and bool(self.artists.get(key))
+
     def status(self, item_id, artist, title):
         """'library', 'history' or '' for an album."""
         a_norm, t = _norm(artist), _norm(title)

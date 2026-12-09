@@ -4,6 +4,7 @@ import codecs
 import html
 import itertools
 import os
+import re
 import signal
 import sys
 import time
@@ -36,6 +37,44 @@ class Job:
     seconds: float = 0.0    # how long it ran, once it has ended
     percent: int = 0        # the last progress it reported
     label: str = ""         # what that progress was about (usually the track)
+
+
+_ALBUM_LINK = re.compile(r"/album/(?:[^/?#]+/)*?([^/?#]+)/?(?:[?#]|$)")
+
+
+def album_id(link):
+    """The Qobuz album id in an album link ("https://play.qobuz.com/album/123" -> "123"), or ""."""
+    m = _ALBUM_LINK.search(str(link or ""))
+    return m.group(1) if m else ""
+
+
+def job_state(job):
+    """(text, dot colour) of an album that is in the download queue: "Waiting", "Downloading 36%" …"""
+    if job is None:
+        return "", None
+    if job.status == "running":
+        return f"Downloading {job.percent}%" if job.percent else "Downloading", "info"
+    if job.status == "queued":
+        return "Waiting", "text3"
+    if job.status == "done":
+        return "Downloaded", "ok"
+    if job.status == "failed":
+        return "Download failed", "bad"
+    return "Stopped", "text3"
+
+
+def album_jobs(jobs):
+    """The queue by album: ({Qobuz album id: job}, {"artist — title" in lower case: job}). A later job for the
+    same album (a retry) wins."""
+    by_id, by_title = {}, {}
+    for j in jobs:
+        if j.program:
+            continue
+        for arg in j.args[1:2]:
+            if album_id(arg):
+                by_id[album_id(arg)] = j
+        by_title[j.title.casefold()] = j
+    return by_id, by_title
 
 
 class JobRunner(QObject):
